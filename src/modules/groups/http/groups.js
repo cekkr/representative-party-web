@@ -28,6 +28,7 @@ import {
 } from './groupView.js';
 import { paginate, parsePage } from '../../../shared/utils/pagination.js';
 import { renderPager } from '../../../interfaces/http/views/shared.js';
+import { readDirectoryBrowse, withDirectoryBrowse } from '../../../interfaces/http/views/directoryBrowse.js';
 import { ensureTopicPath } from '../../topics/registry.js';
 import { createNotification } from '../../messaging/notifications.js';
 import { normalizeLanes, setGroupPolicy } from '../../groups/groupPolicy.js';
@@ -50,11 +51,19 @@ import { GROUP_NOTICES, groupRefusalCode } from '../groupNotices.js';
 // follows the outcome; script clients keep the structured JSON refusal. A
 // refusal points at a readable view (never Settings, which 404s for a
 // non-manager), and a missing record falls back to the directory.
-function refuseGroupForm(req, res, status, payload, href = '/groups', family = '') {
+function refuseGroupForm(req, res, status, payload, href, family, directory) {
   if (!prefersHtmlNavigation(req)) return sendJson(res, status, payload);
   const code = groupRefusalCode(payload?.error, family);
   setFlashNotice(res, 'groups', code);
-  return sendRedirect(res, code === 'not-found' ? '/groups' : href);
+  return sendRedirect(res, code === 'not-found' ? directory : href);
+}
+
+function groupFormLinks(url) {
+  const browse = readDirectoryBrowse(url.searchParams, 'directoryPage');
+  return {
+    directory: withDirectoryBrowse('/groups', browse, 'page'),
+    workspace: (id, view) => groupHref(id, view, { browse }),
+  };
 }
 
 function completeGroupForm(res, href, code) {
@@ -88,12 +97,15 @@ export async function renderGroups({ req, res, state, wantsPartial, url }) {
   const groups = listGroups(state);
   const groupId = readGroupScope(url.searchParams);
   if (groupId) {
+    const browse = readDirectoryBrowse(url.searchParams, 'directoryPage');
     const group = groups.find(({ id }) => id === groupId);
     const requestedView = url.searchParams.get('view');
     const view = GROUP_VIEWS.includes(requestedView) ? requestedView : 'overview';
     const manage = group && canManageGroup(state, person, group);
     if (!group || (view === 'settings' && !manage)) {
-      const html = await renderPage('group-unavailable', { person, pageKey: 'groups' }, {
+      const html = await renderPage('group-unavailable', {
+        person, pageKey: 'groups', groupDirectoryHref: escapeHtml(withDirectoryBrowse('/groups', browse, 'page')),
+      }, {
         wantsPartial, title: 'Group workspace unavailable', state,
       });
       return sendHtml(res, html, {}, 404);
@@ -103,6 +115,8 @@ export async function renderGroups({ req, res, state, wantsPartial, url }) {
         view,
         manage,
         groups,
+        browse,
+        election: sanitizeText(url.searchParams.get('election'), 120),
         activity: { kind: readGroupActivityFamily(url.searchParams), page: parsePage(url.searchParams.get('page')) },
       }),
       groupNotice: renderFlashNotice(req, res, 'groups', GROUP_NOTICES),
@@ -112,19 +126,21 @@ export async function renderGroups({ req, res, state, wantsPartial, url }) {
     return sendHtml(res, html);
   }
   const canCreate = evaluateAction(state, person, 'post').allowed;
-  const query = sanitizeText(url.searchParams.get('q') || '', 64);
+  const { query, page } = readDirectoryBrowse(url.searchParams);
   const rows = listGroupDirectoryRows(groups, { query });
-  const pageInfo = paginate(rows, { page: parsePage(url.searchParams.get('page')), pageSize: GROUPS_PAGE_SIZE });
+  const pageInfo = paginate(rows, { page, pageSize: GROUPS_PAGE_SIZE });
+  const browse = { query, page: pageInfo.page };
   const countLabel = `${rows.length} ${rows.length === 1 ? 'group' : 'groups'}`;
   const html = await renderPage(
     'groups',
     {
-      groups: renderGroupList(groups, { rows: pageInfo.items, query }),
+      groups: renderGroupList(groups, { rows: pageInfo.items, browse }),
       groupsPager: renderPager(pageInfo, { baseHref: '/groups', query: { q: query }, label: 'groups', order: 'directory' }),
       groupsQuery: escapeHtml(query),
       groupsCount: escapeHtml(query ? `${countLabel} match “${query}”` : `${countLabel} in this Circle`),
       groupsClear: query ? '<a class="ghost" href="/groups" data-partial>Clear search</a>' : '',
-      groupCategories: renderCategoryDirectory(state, person),
+      groupCategories: renderCategoryDirectory(state, person, browse),
+      groupCreateActionHref: escapeHtml(withDirectoryBrowse('/groups', browse)),
       parentGroupOptions: renderParentOptions(groups),
       createAction: canCreate ? '<a class="cta" href="#group-create">Create a group</a>' : '',
       createHidden: canCreate ? '' : 'hidden',
@@ -136,17 +152,18 @@ export async function renderGroups({ req, res, state, wantsPartial, url }) {
   return sendHtml(res, html);
 }
 
-export async function createOrJoinGroup({ req, res, state }) {
+export async function createOrJoinGroup({ req, res, state, url }) {
   if (!isModuleEnabled(state, 'groups')) {
     return sendModuleDisabledJson({ res, moduleKey: 'groups', state });
   }
   const person = getPerson(req, state);
+  const { directory, workspace } = groupFormLinks(url);
   const body = await readRequestBody(req);
   const action = body.action || 'create';
   const returnView = ['members', 'decisions', 'activity'].includes(body.returnView) ? body.returnView : 'overview';
   const bodyGroupId = sanitizeText(body.groupId || '', 80);
-  let back = bodyGroupId && findGroupById(state, bodyGroupId) ? groupHref(bodyGroupId, returnView) : '/groups';
-  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family);
+  let back = bodyGroupId && findGroupById(state, bodyGroupId) ? workspace(bodyGroupId, returnView) : directory;
+  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family, directory);
 
   if (action === 'join') {
     if (!person) {
@@ -169,7 +186,7 @@ export async function createOrJoinGroup({ req, res, state }) {
         payload: { groupId },
       });
     }
-    return completeGroupForm(res, groupHref(groupId, returnView), group ? 'joined' : 'not-applied');
+    return completeGroupForm(res, workspace(groupId, returnView), group ? 'joined' : 'not-applied');
   }
 
   if (action === 'leave') {
@@ -193,7 +210,7 @@ export async function createOrJoinGroup({ req, res, state }) {
         payload: { groupId },
       });
     }
-    return completeGroupForm(res, groupHref(groupId, returnView), group ? 'left' : 'not-applied');
+    return completeGroupForm(res, workspace(groupId, returnView), group ? 'left' : 'not-applied');
   }
 
   if (action === 'startElection') {
@@ -205,7 +222,7 @@ export async function createOrJoinGroup({ req, res, state }) {
     if (!group) {
       return deny(404, { error: 'group_not_found', message: 'Group not found.' });
     }
-    back = groupHref(groupId, 'decisions');
+    back = workspace(groupId, 'decisions');
     if (!canManageGroup(state, person, group)) {
       return deny(401, { error: 'group_admin_required', message: 'Group admin or circle moderator required.' });
     }
@@ -223,7 +240,7 @@ export async function createOrJoinGroup({ req, res, state }) {
         payload: { groupId, electionId: election.id, topic, candidates: candidates.length },
       });
     }
-    return completeGroupForm(res, groupHref(groupId, 'decisions'), election ? 'election-started' : 'not-applied');
+    return completeGroupForm(res, workspace(groupId, 'decisions'), election ? 'election-started' : 'not-applied');
   }
 
   if (action === 'voteElection') {
@@ -243,7 +260,7 @@ export async function createOrJoinGroup({ req, res, state }) {
     if (!group) {
       return deny(404, { error: 'group_not_found', message: 'Group not found.' });
     }
-    back = groupHref(group.id, 'decisions');
+    back = workspace(group.id, 'decisions');
     if (!isGroupMember(group, person.pidHash)) {
       return deny(401, { error: 'group_membership_required', message: 'Join the group to vote in its elections.' });
     }
@@ -258,7 +275,7 @@ export async function createOrJoinGroup({ req, res, state }) {
         payload: { electionId, candidateHash, secondChoiceHash: secondChoiceHash || null, thirdChoiceHash: thirdChoiceHash || null },
       });
     }
-    return completeGroupForm(res, groupHref(group.id, 'decisions'), election ? 'ballot-cast' : 'not-applied');
+    return completeGroupForm(res, workspace(group.id, 'decisions'), election ? 'ballot-cast' : 'not-applied');
   }
 
   if (action === 'closeElection') {
@@ -274,7 +291,7 @@ export async function createOrJoinGroup({ req, res, state }) {
     if (!group) {
       return deny(404, { error: 'group_not_found', message: 'Group not found.' });
     }
-    back = groupHref(group.id, 'decisions');
+    back = workspace(group.id, 'decisions');
     if (!canManageGroup(state, person, group)) {
       return deny(401, { error: 'group_admin_required', message: 'Group admin or circle moderator required.' });
     }
@@ -301,7 +318,7 @@ export async function createOrJoinGroup({ req, res, state }) {
       });
     }
     const closedCode = !election ? 'not-applied' : winner ? 'election-closed' : 'election-closed-no-winner';
-    return completeGroupForm(res, groupHref(group.id, 'decisions'), closedCode);
+    return completeGroupForm(res, workspace(group.id, 'decisions'), closedCode);
   }
 
   const permission = evaluateAction(state, person, 'post');
@@ -345,19 +362,20 @@ export async function createOrJoinGroup({ req, res, state }) {
     actorHash: person?.pidHash || 'anonymous',
     payload: { groupId: group.id, name: group.name },
   });
-  return completeGroupForm(res, groupHref(group.id), 'created');
+  return completeGroupForm(res, workspace(group.id), 'created');
 }
 
-export async function setGroupDelegateRoute({ req, res, state }) {
+export async function setGroupDelegateRoute({ req, res, state, url }) {
   if (!isModuleEnabled(state, 'groups')) {
     return sendModuleDisabledJson({ res, moduleKey: 'groups', state });
   }
   const person = getPerson(req, state);
+  const { directory, workspace } = groupFormLinks(url);
   const body = await readRequestBody(req);
   const groupId = sanitizeText(body.groupId || '', 80);
   const group = findGroupById(state, groupId);
-  const back = group ? groupHref(groupId) : '/groups';
-  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family);
+  const back = group ? workspace(groupId) : directory;
+  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family, directory);
   if (!group) {
     return deny(404, { error: 'group_not_found', message: 'Group not found.' });
   }
@@ -384,19 +402,20 @@ export async function setGroupDelegateRoute({ req, res, state }) {
     actorHash: person?.pidHash || 'anonymous',
     payload: { groupId, topic, delegateHash, priority },
   });
-  return completeGroupForm(res, groupHref(groupId, 'settings'), saved ? 'delegate-saved' : 'not-applied');
+  return completeGroupForm(res, workspace(groupId, 'settings'), saved ? 'delegate-saved' : 'not-applied');
 }
 
-export async function setGroupMemberRoleRoute({ req, res, state }) {
+export async function setGroupMemberRoleRoute({ req, res, state, url }) {
   if (!isModuleEnabled(state, 'groups')) {
     return sendModuleDisabledJson({ res, moduleKey: 'groups', state });
   }
   const person = getPerson(req, state);
+  const { directory, workspace } = groupFormLinks(url);
   const body = await readRequestBody(req);
   const groupId = sanitizeText(body.groupId || '', 80);
   const group = findGroupById(state, groupId);
-  const back = group ? groupHref(groupId, 'members') : '/groups';
-  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family);
+  const back = group ? workspace(groupId, 'members') : directory;
+  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family, directory);
   if (!group) {
     return deny(404, { error: 'group_not_found', message: 'Group not found.' });
   }
@@ -422,19 +441,20 @@ export async function setGroupMemberRoleRoute({ req, res, state }) {
     actorHash: person?.pidHash || 'anonymous',
     payload: { groupId, memberHash, role },
   });
-  return completeGroupForm(res, groupHref(groupId, 'members'), 'role-saved');
+  return completeGroupForm(res, workspace(groupId, 'members'), 'role-saved');
 }
 
-export async function setGroupTopicsRoute({ req, res, state }) {
+export async function setGroupTopicsRoute({ req, res, state, url }) {
   if (!isModuleEnabled(state, 'groups')) {
     return sendModuleDisabledJson({ res, moduleKey: 'groups', state });
   }
   const person = getPerson(req, state);
+  const { directory, workspace } = groupFormLinks(url);
   const body = await readRequestBody(req);
   const groupId = sanitizeText(body.groupId || '', 80);
   const group = findGroupById(state, groupId);
-  const back = group ? groupHref(groupId) : '/groups';
-  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family);
+  const back = group ? workspace(groupId) : directory;
+  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family, directory);
   if (!group) {
     return deny(404, { error: 'group_not_found', message: 'Group not found.' });
   }
@@ -460,19 +480,20 @@ export async function setGroupTopicsRoute({ req, res, state }) {
     actorHash: person?.pidHash || 'anonymous',
     payload: { groupId, topics },
   });
-  return completeGroupForm(res, groupHref(groupId, 'settings'), 'categories-saved');
+  return completeGroupForm(res, workspace(groupId, 'settings'), 'categories-saved');
 }
 
-export async function updateGroupPolicyRoute({ req, res, state }) {
+export async function updateGroupPolicyRoute({ req, res, state, url }) {
   if (!isModuleEnabled(state, 'groups')) {
     return sendModuleDisabledJson({ res, moduleKey: 'groups', state });
   }
   const person = getPerson(req, state);
+  const { directory, workspace } = groupFormLinks(url);
   const body = await readRequestBody(req);
   const groupId = sanitizeText(body.groupId || '', 80);
   const group = findGroupById(state, groupId);
-  const back = group ? groupHref(groupId) : '/groups';
-  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family);
+  const back = group ? workspace(groupId) : directory;
+  const deny = (status, payload, family) => refuseGroupForm(req, res, status, payload, back, family, directory);
   if (!group) {
     return deny(404, { error: 'group_not_found', message: 'Group not found.' });
   }
@@ -505,5 +526,5 @@ export async function updateGroupPolicyRoute({ req, res, state }) {
     actorHash: person?.pidHash || 'anonymous',
     payload: { groupId, electionMode, conflictRule, categoryWeighted, lanes, lanesVisibility, adoptBranchElections },
   });
-  return completeGroupForm(res, groupHref(groupId, 'settings'), 'policy-saved');
+  return completeGroupForm(res, workspace(groupId, 'settings'), 'policy-saved');
 }

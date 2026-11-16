@@ -53,9 +53,14 @@ test('People and Groups directories paginate and search with recoverable empty s
   assert.equal((firstList.match(/class="discussion record-card person-card"/g) || []).length, 24);
   assert.match(firstList, /<nav class="pager" aria-label="Pagination">/);
   assert.match(firstList, /href="\/delegates\?page=2" rel="next" data-partial>Next →/);
-  const second = (await fetchText(`${baseUrl}/delegates?page=2`, { ...viewer, headers: { ...viewer.headers, 'X-Requested-With': 'partial' } })).text;
+  const second = (await fetchText(`${baseUrl}/delegates?q=member&page=2`, { ...viewer, headers: { ...viewer.headers, 'X-Requested-With': 'partial' } })).text;
   assert.equal((section(second, 'delegate-directory-list').match(/person-card"/g) || []).length, 2);
   assert.match(second, /Page 2 of 2/);
+  const personHref = section(second, 'delegate-directory-list').match(/href="(\/delegates\/[^"]+)"/)?.[1].replaceAll('&amp;', '&');
+  assert.match(personHref, /\?q=member&directoryPage=2$/);
+  const personVotes = (await fetchText(`${baseUrl}${personHref}&view=votes`, viewer)).text;
+  assert.match(personVotes, /href="\/delegates\?q=member&amp;page=2" data-partial>Back to results/);
+  assert.match(personVotes, /view=endorsements&amp;q=member&amp;directoryPage=2/);
   // A search resets to its own first page and has no pager when it fits.
   const searched = (await fetchText(`${baseUrl}/delegates?q=member-2&page=2`, viewer)).text;
   assert.doesNotMatch(section(searched, 'delegate-directory-list'), /class="pager"/);
@@ -72,6 +77,21 @@ test('People and Groups directories paginate and search with recoverable empty s
   assert.doesNotMatch(matches, /Energy Circle/);
   assert.match(matches, /1 group match “waiting”/);
   assert.match(matches, /value="waiting"/);
+  const groupHref = matches.match(/href="(\/groups\?group=[^"]+)"/)?.[1].replaceAll('&amp;', '&');
+  assert.match(groupHref, /&q=waiting$/);
+  const workspace = (await fetchText(`${baseUrl}${groupHref}&view=activity&directoryPage=2`, viewer)).text;
+  assert.match(workspace, /href="\/groups\?q=waiting&amp;page=2" data-partial>Back to results/);
+  assert.match(workspace, /kind=membership&amp;q=waiting&amp;directoryPage=2/);
+  const action = workspace.match(/<form class="workspace-heading__actions" method="post" action="([^"]+)"/)?.[1].replaceAll('&amp;', '&');
+  assert.equal(action, '/groups?q=waiting&directoryPage=2');
+  const groupId = new URL(`${baseUrl}${groupHref}`).searchParams.get('group');
+  const updated = await postForm(`${baseUrl}/groups/policy?q=waiting&directoryPage=2`, { groupId, laneDiscussion: 'on' }, irene);
+  const location = new URL(updated.url);
+  assert.equal(location.searchParams.get('view'), 'settings');
+  assert.equal(location.searchParams.get('q'), 'waiting');
+  assert.equal(location.searchParams.get('directoryPage'), '2');
+  const unavailable = (await fetchText(`${baseUrl}/groups?group=gone&q=waiting&directoryPage=2`, viewer)).text;
+  assert.match(unavailable, /href="\/groups\?q=waiting&amp;page=2" data-partial>Back to groups/);
   const none = section((await fetchText(`${baseUrl}/groups?q=transport`, viewer)).text, 'groups-list');
   assert.match(none, /No group matches “transport”/);
   assert.match(none, /href="\/groups" data-partial>browse every group/);

@@ -3,6 +3,7 @@ import { filterVisibleEntries } from '../federation/replication.js';
 import { findSessionByHash, isIdentityBanned } from '../identity/sessions.js';
 import { listGroups } from '../groups/groups.js';
 import { pickWinner } from '../groups/groupElections.js';
+import { isModuleEnabled } from '../circle/modules.js';
 
 const PUBLIC_BIO_KEYS = ['publicbio', 'public_bio', 'delegatebio', 'delegate_bio'];
 
@@ -82,8 +83,10 @@ export function buildDelegateProfile(state, delegateHash, { canReadPetition = nu
   const discussions = filterVisibleEntries(state.discussions || [], state, (entry) => entry.authorHash === normalizedHash);
   const socialPosts = filterVisibleEntries(state.socialPosts || [], state, (post) => post.authorHash === normalizedHash);
 
-  const groupEndorsements = listGroupEndorsements(state, normalizedHash);
-  const electionWins = listElectionWins(state, normalizedHash);
+  const groups = isModuleEnabled(state, 'groups') ? listGroups(state) : [];
+  const groupEndorsements = listGroupEndorsements(groups, normalizedHash);
+  const elections = listElectionResults(state, groups, normalizedHash);
+  const electionWins = elections.filter((entry) => entry.outcome === 'won').length;
 
   const bio = resolvePublicBio(state, session);
   const lastActiveAt = findLatestTimestamp([
@@ -100,7 +103,7 @@ export function buildDelegateProfile(state, delegateHash, { canReadPetition = nu
     petitions: petitions.length,
     discussions: discussions.length,
     groupEndorsements: groupEndorsements.length,
-    electionWins: electionWins.length,
+    electionWins,
     lastActiveAt,
   });
 
@@ -129,7 +132,8 @@ export function buildDelegateProfile(state, delegateHash, { canReadPetition = nu
     },
     endorsements: {
       groups: groupEndorsements,
-      elections: electionWins,
+      elections,
+      electionWins,
     },
     deliberationScore,
   };
@@ -220,8 +224,7 @@ function summarizeVotes(votes = []) {
   return summary;
 }
 
-function listGroupEndorsements(state, delegateHash) {
-  const groups = listGroups(state);
+function listGroupEndorsements(groups, delegateHash) {
   const endorsements = [];
   for (const group of groups) {
     for (const delegate of group.delegates || []) {
@@ -239,21 +242,27 @@ function listGroupEndorsements(state, delegateHash) {
   return endorsements.sort((a, b) => b.priority - a.priority || a.groupName.localeCompare(b.groupName));
 }
 
-function listElectionWins(state, delegateHash) {
-  const elections = filterVisibleEntries(state.groupElections || [], state, (entry) => entry.status === 'closed');
-  const wins = [];
-  for (const election of elections) {
+function listElectionResults(state, groups, delegateHash) {
+  if (!groups.length) return [];
+  const visibleGroups = new Map(groups.map((group) => [group.id, group]));
+  const elections = filterVisibleEntries(state.groupElections || [], state, (entry) =>
+    visibleGroups.has(entry.groupId) && entry.status === 'closed' && entry.candidates?.includes(delegateHash),
+  );
+  return elections.map((election) => {
     const winner = pickWinner(election, state);
-    if (!winner || winner.candidateHash !== delegateHash) continue;
-    wins.push({
+    return {
+      id: election.id,
       groupId: election.groupId,
+      groupName: visibleGroups.get(election.groupId).name || 'Group',
       topic: election.topic || 'general',
-      method: winner.method,
-      rounds: winner.rounds,
-      closedAt: election.closedAt || election.createdAt || null,
-    });
-  }
-  return wins.sort((a, b) => compareTimestamp(b.closedAt, a.closedAt));
+      outcome: winner ? (winner.candidateHash === delegateHash ? 'won' : 'lost') : 'no_winner',
+      winnerHash: winner?.candidateHash || null,
+      method: winner?.method,
+      rounds: winner?.rounds,
+      closedAt: election.closedAt || null,
+      validationStatus: visibleGroups.get(election.groupId).validationStatus === 'preview' ? 'preview' : election.validationStatus,
+    };
+  }).sort((a, b) => (Date.parse(b.closedAt) || 0) - (Date.parse(a.closedAt) || 0));
 }
 
 function listRecentPetitions(petitions = []) {

@@ -294,7 +294,9 @@ The directory has a GET search over name, description, and categories. A
 search turns the branch tree into a flat list of matches that keep their
 Branch of lineage line. Both views page 20 groups at a time with Previous and
 Next links that carry the query, and zero matches offer a link back to every
-group.
+group. Workspace sections, Activity filters, and group forms retain the
+directory search and page. Back to results restores both. Activity pagination
+and directory pagination use distinct parameters.
 
 Decisions lists Open elections first, then Current results with the newest
 closed election for each category, and folds older results for the same category
@@ -302,7 +304,8 @@ into an Earlier results disclosure. Each election is a card with a stage label,
 its category, the winner, ballot count, a plain-language count method (for
 example “Won on transfers after 2 rounds”), the closing date, and “You voted”
 when the viewer has a ballot. A member changing their vote starts from the
-ranking they already cast.
+ranking they already cast. A direct result link opens the Earlier results
+disclosure if it contains the linked election.
 
 Activity follows the Citizen OS activity feed for a group: one row per event,
 leading with what happened and its linked record, then the record kind and a
@@ -337,11 +340,16 @@ avatar, `@handle` and hash cue, role and status, bio, and one primary action:
 Delegate to the member, or Edit your profile for your own record. Delegate
 pre-fills the existing form at `/delegation#delegation-set`, which still
 resolves and gates the target on POST. Overview, Delegations, Votes, Activity,
-and Endorsements are GET views with `aria-current`. Activity lists only
+and Endorsements are GET views with `aria-current`. Back to results restores
+the original link’s search and directory page. Activity lists only
 proposals the viewer could open, linked to their record. Counts use the same
-lane check. Endorsements link group names and label recommendations and
-elections as advisory. The deliberation score sits in a disclosure. A Details
-rail carries role, status, last activity, and endorsement counts.
+lane check. Overview previews the three latest closed group elections for
+the candidate beside delegation counts. Endorsements lists every visible
+result with its group, topic, outcome, and known close date. A loss names the
+winner and links to the group’s result. Elections without a winner have their
+own label. The records omit individual ballots and recommendations remain
+advisory. The deliberation score sits in a disclosure. A Details rail carries
+role, status, last activity, and endorsement counts.
 
 `/governance` leads with its heading and a primary Propose a change action.
 Unverified visitors see the verification path. Section links jump to Current
@@ -599,9 +607,9 @@ starting point for implementation.
 | [Forum](src/modules/forum/templates/forum.html) `/forum` | Searchable article rows and category-aware compose rail. A [focused article](src/modules/forum/templates/forum-thread.html) shows attributed replies oldest-first with evidence and a reply form. Posting returns to the same article. | Apply the collection and reply patterns to other conversation surfaces where appropriate. |
 | [Social](src/modules/social/templates/social.html) `/social/feed` | Attributed wall with permalinks, adjacent follow filters, and native compose with audience and attachment controls. A [focused update](src/modules/social/templates/social-post.html) shows its parent and replies under the source audience. | Inline recovery for ordinary forms. |
 | [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has a tinted header, chronological and threaded layouts, stance filters, note permalinks, and gated replies. Ballot leads with a voting timeline and previews a delegated hand-off. Overview shows the discussion window, and moderators get a Past their window queue. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
-| [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Retain the directory query and page on the workspace return link. |
+| [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Back to results keeps the search and page across sections and group writes. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Apply the Activity pattern to other records as durable, gated source links become available. |
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
-| [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Activity respects proposal lanes. | Profile activity beyond proposals as those records gain lane-aware links. |
+| [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity respects proposal lanes. | Profile activity beyond proposals as those records gain lane-aware links. |
 | [Governance](src/modules/governance/templates/governance.html) `/governance` | Heading with Propose action, current-rule grid, proposals with Current rule and Proposed values, attributed decisions with Before and After values, and propose rail with an outcome notice and the shared alert summary. | A focused change record once members ratify changes. |
 | [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with a record, lane, and topic line, unread text and edge, gated proposal, contribution, group, and Social update links, Mark all read, and preferences in the rail. | Record titles stored apart from messages. |
 | [Profile](src/modules/profile/templates/profile.html) `/profile` | Identity header with one action, section links, labelled Public handle, Provider-local fields, and Interface defaults sections with inline status and field errors, and a Session rail. | Optional provider-profile sync across devices. |
@@ -932,6 +940,20 @@ targeted at another proposal is refused.
 [Scenario A driver](scripts/party-journeys.js) ·
 [Browser tests](tests/ui.test.js) ·
 [Discussion regression](tests/deliberation-filters.test.js)
+
+### Directory return and election result verification
+
+Scenario A opens the Waiting Lists Workshop from a group search and Valentina
+Sanna from a handle search. Both workspaces return to the same results after a
+section change. Marco’s Overview shows his loss in the ranked Waiting lists
+election and links to the result electing Giulia Ferrero on transfers. HTTP
+tests cover a second results page, group form redirects, and a linked election
+inside Earlier results. The browser suite checks directory returns with
+JavaScript off. The populated Endorsements view fits at 1440, 800, 390, and
+320 px in both themes with large text. The earlier result opens by keyboard
+with JavaScript off. [Directory regression](tests/directory-paging.test.js) ·
+[Election links](tests/deliberation-filters.test.js) ·
+[Profile outcomes](tests/delegate-profiles.test.js)
 
 ### Review checklist for presentation changes
 

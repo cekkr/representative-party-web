@@ -63,7 +63,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Give Discussion promotion alerts and Social reply or mention alerts stable record links. Check the current record audience before including a link or its details. Social currently links a reply's parent when it appears on the same visible page.
 - Recover invalid ordinary Social and Discussion submissions in context. Preserve safe text fields and guide the member through selecting an attachment again when needed.
 
-- Paginate group browse and election history when the collections grow. A group deep link should keep its directory search and page for the return trip.
+- Page closed election histories on group Decisions and delegate Endorsements if they outgrow a single view. Keep election-id links usable across pages.
 - Preserve open settings disclosures after a successful write so the saved values are visible immediately.
 - Review the last-admin rule for membership removal. The role editor protects the last admin, while leaving a group can still remove that role.
 - At large text sizes on phones, group and feed headings can fall below the initial screen. Explore a more compact shared status strip that keeps every required accountability fact available.
@@ -97,7 +97,6 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Track signing key origin separately from env hydration so `/admin` can report `settings` vs `env` accurately after startup.
 - Optionally sync browser-local interface settings (large text, reduced motion, compact nav, partial navigation mode) to provider-local profile/session preferences for cross-device consistency.
 - Debounce inline Interface-panel session-default saves and skip no-op `/profile` writes when values have not changed.
-- The delegate profile surfaces group **election wins** but never **losses**, so a delegate who lost a group election shows nothing there. `RepresentativeParties.md` §9.3.2 (and SimulationScenarios A8.1) want a lost election visible on the accountability dashboard beside accumulated delegations — the point is precisely that a first-preference leader can lose and the record shows it. Add an "elections contested/lost" line to `renderElectionWins`/`delegateProfiles.js`.
 - `applyMemberHiddenSections` (`templates.js`) rescans the fully-assembled SSR body with one regex pass per hidden section key, so a member who hides many sections pays O(keys × body length) per render. Stamp `data-member-hidden` at panel-render time (a template flag like the existing `{{opsHidden}}`, fed from the member's hidden set) or fold the keys into a single alternation, so section-hiding does not re-scan the whole page per key.
 - Assess a provider-hosted font after the Citizen OS typography scale has been tested with the system stack. Keep large-text reflow and local asset delivery as acceptance criteria.
 
@@ -144,6 +143,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Pilot libp2p gossipsub channels for social-lane event replication (with bounded replay + signature checks) to reduce HTTP gossip overhead on high-churn feeds.
 
 ## Completed
+
+- People and Groups workspace return links preserve directory search and page. Delegate profiles show closed election outcomes and link to the exact group result.
 
 - Proposal Threads renders each readable contribution once with the shared byline and its existing permalink. The reply form carries a validated parent instead of relying on a raw-id datalist.
 

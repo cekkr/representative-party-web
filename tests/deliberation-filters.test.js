@@ -187,4 +187,19 @@ test('group Decisions separates open elections, current results, and earlier res
   const changedOpen = changed.slice(0, changed.indexOf('<h3>Current results'));
   assert.match(changedOpen, />Change vote<\/button>/);
   assert.match(changedOpen, /name="candidateHash"[^>]*>[\s\S]*?<option value="giulia-ferrero" selected>/);
+
+  const profileUrl = `${baseUrl}/delegates/marco-deluca`;
+  const overview = (await fetchText(profileUrl)).text;
+  assert.match(overview, /Delegations received/);
+  assert.match(overview, /Not elected[\s\S]*?Winner.*?@giulia\.ferrero/);
+  const endorsements = (await fetchText(`${profileUrl}?view=endorsements`, {
+    headers: { 'X-Requested-With': 'partial' },
+  })).text;
+  assert.match(endorsements, /<strong>Elected<\/strong>/);
+  assert.doesNotMatch(endorsements, /<strong>[^<]+<\/strong> · <a[^>]+>energy/);
+  const olderHref = endorsements.match(new RegExp(`href="([^"]*election=${first}#election-${first})"`))?.[1];
+  assert.ok(olderHref);
+  const older = (await fetchText(`${baseUrl}${olderHref.replaceAll('&amp;', '&')}`)).text;
+  assert.match(older, /<details class="note" open>\s*<summary>Earlier results/);
+  assert.match(older, new RegExp(`id="election-${first}"`));
 });

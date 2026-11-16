@@ -1319,6 +1319,27 @@ test('UI groups open focused views after enhanced creation and ordinary HTML mem
   await Promise.all([page.waitForNavigation(), joinButton.click()]);
   assert.equal(new URL(page.url()).searchParams.get('group'), groupId);
   assert.ok(await page.$('input[name="action"][value="leave"]'));
+
+  await page.goto(`${server.baseUrl}/groups`);
+  await page.type('#groups-list input[name="q"]', 'Waiting lists');
+  await Promise.all([page.waitForNavigation(), page.click('#groups-list button[type="submit"]')]);
+  await Promise.all([page.waitForNavigation(), page.click('#groups-list h3 a')]);
+  await Promise.all([
+    page.waitForNavigation(),
+    page.click('nav[aria-label="Group sections"] a[href*="view=activity"]'),
+  ]);
+  await page.focus('nav[aria-label="Group lineage"] a');
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'Waiting lists');
+
+  await page.goto(`${server.baseUrl}/delegates?q=member-ui-group`);
+  await Promise.all([page.waitForNavigation(), page.click('.person-card h3 a')]);
+  await Promise.all([
+    page.waitForNavigation(),
+    page.click('nav[aria-label="Profile sections"] a[href*="view=endorsements"]'),
+  ]);
+  await Promise.all([page.waitForNavigation(), page.click('nav[aria-label="People"] a')]);
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'member-ui-group');
 });
 
 test('UI admin can update rate limits and session overrides', { timeout: 60000 }, async (t) => {

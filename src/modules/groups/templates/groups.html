@@ -33,7 +33,7 @@
   <aside class="page-aside">
     <section class="panel" id="group-create" data-composer-section="groups-create" data-section-label="Create a group" {{createHidden}}>
       <h2>Create a group</h2>
-      <form class="stack" method="post" action="/groups" data-enhance="groups">
+      <form class="stack" method="post" action="{{groupCreateActionHref}}" data-enhance="groups">
         <input type="hidden" name="action" value="create" />
         <div class="form-grid">
           <label class="field">

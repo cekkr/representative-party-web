@@ -3,17 +3,18 @@ import { evaluateAction } from '../../circle/policy.js';
 import { getPerson } from '../../identity/person.js';
 import { buildDelegateProfile, listPeopleDirectory } from '../../delegation/delegateProfiles.js';
 import { canReadProposal, proposalHref } from '../../petitions/proposalLinks.js';
-import { groupHref } from '../../groups/http/groupView.js';
+import { groupElectionHref, groupHref } from '../../groups/http/groupView.js';
 import { sendHtml, sendJson } from '../../../shared/utils/http.js';
 import { escapeHtml, sanitizeText } from '../../../shared/utils/text.js';
 import { formatTimestamp } from '../../../shared/utils/time.js';
 import { renderPage } from '../../../interfaces/http/views/templates.js';
 import { renderContextPanel } from '../../../interfaces/http/views/contextPanel.js';
+import { readDirectoryBrowse, withDirectoryBrowse } from '../../../interfaces/http/views/directoryBrowse.js';
 import { renderProposalStage } from '../../../interfaces/http/views/petitionView.js';
 import { getActorLabels, renderActorAvatar, renderActorLabel, resolveHandleForHash, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
 import { renderModuleDisabled } from '../../../interfaces/http/views/moduleGate.js';
-import { renderPager } from '../../../interfaces/http/views/shared.js';
-import { paginate, parsePage } from '../../../shared/utils/pagination.js';
+import { renderPager, renderPreviewPill } from '../../../interfaces/http/views/shared.js';
+import { paginate } from '../../../shared/utils/pagination.js';
 
 export const PEOPLE_PAGE_SIZE = 24;
 
@@ -27,9 +28,9 @@ const PROFILE_VIEWS = [
   ['endorsements', 'Endorsements'],
 ];
 
-export function delegateProfileHref(hash, view = 'overview') {
+export function delegateProfileHref(hash, view = 'overview', browse) {
   const base = `/delegates/${encodeURIComponent(hash)}`;
-  return view === 'overview' ? base : `${base}?view=${view}`;
+  return withDirectoryBrowse(view === 'overview' ? base : `${base}?view=${view}`, browse);
 }
 
 export async function renderDelegateDirectory({ req, res, state, wantsPartial, url }) {
@@ -37,9 +38,10 @@ export async function renderDelegateDirectory({ req, res, state, wantsPartial, u
     return renderModuleDisabled({ req, res, state, wantsPartial, moduleKey: 'delegation' });
   }
   const person = getPerson(req, state);
-  const query = sanitizeText(url?.searchParams?.get('q') || '', 64);
+  const { query, page } = readDirectoryBrowse(url.searchParams);
   const people = listPeopleDirectory(state, { query });
-  const pageInfo = paginate(people, { page: parsePage(url?.searchParams?.get('page')), pageSize: PEOPLE_PAGE_SIZE });
+  const pageInfo = paginate(people, { page, pageSize: PEOPLE_PAGE_SIZE });
+  const browse = { query, page: pageInfo.page };
   const actorLabels = getActorLabels(state);
   const countLabel = `${people.length} ${people.length === 1 ? actorLabels.actorLabel : actorLabels.actorLabelPlural}`;
 
@@ -53,7 +55,7 @@ export async function renderDelegateDirectory({ req, res, state, wantsPartial, u
       directoryActorPlural: escapeHtml(actorLabels.actorLabelPlural),
       directoryCount: escapeHtml(query ? `${countLabel} match “${query}”` : `${countLabel} in this Circle`),
       directoryClear: query ? '<a class="ghost" href="/delegates" data-partial>Clear search</a>' : '',
-      directoryList: renderDirectoryList(state, pageInfo.items, actorLabels, { query }),
+      directoryList: renderDirectoryList(state, pageInfo.items, actorLabels, browse),
       directoryPager: renderPager(pageInfo, {
         baseHref: '/delegates',
         query: { q: query },
@@ -66,7 +68,8 @@ export async function renderDelegateDirectory({ req, res, state, wantsPartial, u
   return sendHtml(res, html);
 }
 
-function renderDirectoryList(state, people = [], actorLabels = {}, { query = '' } = {}) {
+function renderDirectoryList(state, people, actorLabels, browse) {
+  const { query } = browse;
   if (!people.length) {
     // Zero matches and an empty directory recover differently.
     return query
@@ -86,7 +89,7 @@ function renderDirectoryList(state, people = [], actorLabels = {}, { query = '' 
             <header class="person-row__id">
               ${renderActorAvatar(state, entry.hash, { size: 'md' })}
               <div>
-                <h3><a href="${escapeHtml(delegateProfileHref(entry.hash))}" data-partial>@${escapeHtml(handle)}</a></h3>
+                <h3><a href="${escapeHtml(delegateProfileHref(entry.hash, 'overview', browse))}" data-partial>@${escapeHtml(handle)}</a></h3>
                 <p class="topic-meta">
                   <span class="pill ghost">${escapeHtml(entry.role)}</span>
                   ${entry.isDelegate && entry.role !== 'delegate' ? '<span class="pill stage--discussion">Receives delegations</span>' : ''}
@@ -114,6 +117,7 @@ export async function renderDelegateProfile({ req, res, state, wantsPartial, par
   }
   const requestedView = url?.searchParams?.get('view') || 'overview';
   const view = PROFILE_VIEWS.some(([key]) => key === requestedView) ? requestedView : 'overview';
+  const browse = readDirectoryBrowse(url.searchParams, 'directoryPage');
   // Group-lane proposals stay inside their lane: a public profile only lists and
   // counts the proposals this viewer could open.
   const profile = buildDelegateProfile(state, delegateHash, {
@@ -124,7 +128,7 @@ export async function renderDelegateProfile({ req, res, state, wantsPartial, par
   const isSelf = person?.pidHash === hash;
 
   const sections = {
-    overview: () => renderOverview(profile),
+    overview: () => renderOverview(profile, state, delegateProfileHref(hash, 'endorsements', browse)),
     delegations: () => renderDelegationsView(profile),
     votes: () => renderVotesView(profile.votes),
     activity: () => renderActivityView(state, profile.activity),
@@ -144,8 +148,10 @@ export async function renderDelegateProfile({ req, res, state, wantsPartial, par
         ? `<p class="workspace-heading__summary">${escapeHtml(profile.bio)}</p>`
         : `<p class="workspace-heading__summary">${isSelf ? 'Add a public bio in your profile so members know what you work on.' : 'No public bio yet.'}</p>`,
       profileAction: renderProfileAction(state, person, { hash, handle, isSelf }),
+      profileDirectoryHref: escapeHtml(withDirectoryBrowse('/delegates', browse, 'page')),
+      profileDirectoryLabel: browse.query || browse.page > 1 ? 'Back to results' : 'All people',
       profileSections: PROFILE_VIEWS.map(([key, label]) =>
-        `<a href="${escapeHtml(delegateProfileHref(hash, key))}" data-partial${view === key ? ' aria-current="page"' : ''}>${label}</a>`,
+        `<a href="${escapeHtml(delegateProfileHref(hash, key, browse))}" data-partial${view === key ? ' aria-current="page"' : ''}>${label}</a>`,
       ).join(''),
       profileContent: sections[view](),
       profileDetails: renderProfileDetails(profile),
@@ -182,11 +188,12 @@ function stat(term, value, note = '') {
   return `<div class="record-stats__item"><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(String(value))}</dd>${note ? `<dd class="muted tiny">${escapeHtml(note)}</dd>` : ''}</div>`;
 }
 
-function renderOverview(profile) {
+function renderOverview(profile, state, endorsementsHref) {
   const incoming = profile.incoming || { total: 0, uniqueOwners: 0 };
   const outgoing = profile.outgoing || { total: 0 };
   const votes = profile.votes || { total: 0 };
   const activity = profile.activity || {};
+  const elections = profile.endorsements.elections;
   return `
     <section class="panel stack" data-composer-section="delegate-profile-summary" data-section-label="Delegate summary">
       <h2>Accountability</h2>
@@ -198,6 +205,11 @@ function renderOverview(profile) {
         ${stat('Discussion posts', activity.discussions || 0)}
         ${stat('Social posts', activity.socialPosts || 0)}
       </dl>
+      ${elections.length ? `
+        <h3>Group election results</h3>
+        ${renderElectionResults(state, elections.slice(0, 3))}
+        <p><a href="${escapeHtml(endorsementsHref)}#delegate-election-results" data-partial>View all group election results</a></p>
+      ` : ''}
       ${renderReputation(profile.deliberationScore)}
     </section>`;
 }
@@ -295,28 +307,39 @@ function renderEndorsementsView(state, endorsements = {}) {
       : escapeHtml(fallback || 'A group');
   };
   const cachets = endorsements.groups || [];
-  const wins = endorsements.elections || [];
+  const elections = endorsements.elections || [];
   const cachetList = cachets.length
     ? `<ul class="plain">${cachets.slice(0, 10).map((entry) =>
       `<li class="list-row"><span>${groupLink(entry.groupId, entry.groupName)} recommends for <strong>${escapeHtml(entry.topic)}</strong></span><span class="muted tiny">Priority ${escapeHtml(String(entry.priority))}</span></li>`,
     ).join('')}</ul>`
     : '<p class="muted">No group recommends this member yet.</p>';
-  const winList = wins.length
-    ? `<ul class="plain">${wins.slice(0, 10).map((entry) => {
-      const closed = formatTimestamp(entry.closedAt);
-      const method = [entry.method, Number.isFinite(entry.rounds) ? `${entry.rounds} rounds` : ''].filter(Boolean).join(', ');
-      return `<li class="list-row"><span>${groupLink(entry.groupId, 'A group')} elected for <strong>${escapeHtml(entry.topic)}</strong>${method ? ` <span class="muted small">(${escapeHtml(method)})</span>` : ''}</span>${closed ? `<span class="muted tiny">${escapeHtml(closed)}</span>` : ''}</li>`;
-    }).join('')}</ul>`
-    : '<p class="muted">No group elections won yet.</p>';
   return `
     <section class="panel stack" data-composer-section="delegate-profile-history" data-section-label="Group endorsements">
       <h2>Endorsements</h2>
       <p class="muted small">Group recommendations and election results are advisory. Members can delegate to anyone and override at any time.</p>
       <h3>Group recommendations</h3>
       ${cachetList}
-      <h3>Election wins</h3>
-      ${winList}
+      <h3 id="delegate-election-results">Group election results</h3>
+      ${elections.length ? renderElectionResults(state, elections) : '<p class="muted">No closed group elections on record.</p>'}
     </section>`;
+}
+
+function renderElectionResults(state, elections) {
+  const rows = elections.map((entry) => {
+    const closed = formatTimestamp(entry.closedAt);
+    const result = entry.outcome === 'won' ? 'Elected' : entry.outcome === 'lost' ? 'Not elected' : 'Closed without a winner';
+    const topic = escapeHtml(entry.topic);
+    const source = entry.id ? `<a href="${escapeHtml(groupElectionHref(entry.groupId, entry.id))}" data-partial>${topic}</a>` : topic;
+    return `
+      <li class="activity-row">
+        <p><strong>${result}</strong> · ${source} ${renderPreviewPill(entry)}</p>
+        <p class="muted small">${escapeHtml(entry.groupName)}
+          ${entry.outcome === 'lost' ? ` · Winner ${renderActorLabel(state, entry.winnerHash, { showHash: false })}` : ''}
+          ${closed ? ` · <time datetime="${escapeHtml(entry.closedAt)}">${escapeHtml(closed)}</time>` : ''}
+        </p>
+      </li>`;
+  });
+  return `<ul class="activity-list">${rows.join('')}</ul>`;
 }
 
 function renderProfileDetails(profile) {
@@ -327,7 +350,7 @@ function renderProfileDetails(profile) {
       { term: 'Status', value: profile.banned ? 'Banned' : 'Active' },
       { term: 'Last active', value: formatTimestamp(activity.lastActiveAt) || 'No activity yet' },
       { term: 'Group recommendations', value: String(profile.endorsements?.groups?.length || 0) },
-      { term: 'Election wins', value: String(profile.endorsements?.elections?.length || 0) },
+      { term: 'Election wins', value: String(profile.endorsements?.electionWins || 0) },
     ],
     guidance: ['Delegation is topic-scoped and revocable. Voting yourself always replaces a delegated ballot.'],
   });

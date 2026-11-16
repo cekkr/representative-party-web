@@ -1278,6 +1278,13 @@ async function journeyBranchGroups(browser) {
     { focus: '[data-composer-section="groups-categories"]' },
   );
 
+  await visit(irene, '/groups?q=workshop');
+  await clickText(irene, '#groups-list h3 a', BRANCH_NAME);
+  await clickText(irene, 'nav[aria-label="Group sections"] a', 'Activity');
+  await clickText(irene, 'nav[aria-label="Group lineage"] a', 'Back to results');
+  if (new URL(irene.url()).searchParams.get('q') === 'workshop') ok('the group workspace returns to the directory search');
+  else record('the group workspace lost the directory search');
+
   return { parentId, branchId };
 }
 
@@ -1514,6 +1521,14 @@ async function journeyAccountability(browser) {
     focus: '[data-composer-section="delegate-directory-list"]',
   });
 
+  await visit(marco, '/delegates?q=sanna');
+  await clickText(marco, '.person-card h3 a', '@valentina.sanna');
+  await clickText(marco, 'nav[aria-label="Profile sections"] a', 'Endorsements');
+  await clickText(marco, 'nav[aria-label="People"] a', 'Back to results');
+  if (new URL(marco.url()).searchParams.get('q') === 'sanna') ok('the People workspace returns to the handle search');
+  else record('the People workspace lost the directory search');
+  await visit(marco, '/delegates');
+
   // Open Marco's accountability dashboard: delegations received/set, vote history, and
   // (after A5) a lost election on the record next to the accumulated delegations.
   const href = await marco.evaluate(() => {
@@ -1525,9 +1540,13 @@ async function journeyAccountability(browser) {
     await visit(marco, href);
     await expectText(marco, 'Delegations received', 'the delegate profile is the soft-power accountability dashboard');
     await expectText(marco, 'I publish my models', 'the delegate’s provider-local public bio is on the dashboard');
-    await shot(marco, 'party-delegate-profile', 'Soft-power accountability, not compulsion: a delegate’s public dashboard — delegations received and set, vote history, group endorsements, and an advisory (never binding) deliberation score.', {
+    await expectText(marco, 'Not elected', 'Marco’s profile shows his loss in the Waiting lists election');
+    await expectText(marco, 'Winner @giulia.ferrero', 'the profile names the elected candidate');
+    await shot(marco, 'party-delegate-profile', 'Marco’s dashboard records the ranked election loss alongside his accumulated delegations and advisory deliberation score.', {
       focus: 'main',
     });
+    await clickText(marco, '.activity-list a', CATEGORY.waitingLists);
+    await expectText(marco, 'Won on transfers after 2 rounds', 'the loss links to the group’s result and count method');
   } else {
     record('no profile link for @marco.deluca in the People directory');
   }

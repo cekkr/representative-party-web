@@ -95,3 +95,32 @@ test('buildDelegateProfile aggregates bio, delegations, and endorsements', () =>
   assert.equal(profile.activity.petitions, 1);
   assert.equal(profile.activity.socialPosts, 1);
 });
+
+test('the profile derives closed results only for visible group candidacies', () => {
+  const candidates = ['marco-deluca', 'giulia-ferrero'];
+  const base = { status: 'closed', groupId: 'health', candidates, closedAt: '2026-10-01T00:00:00Z' };
+  const win = { ...base, id: 'win', votes: [{ voterHash: 'private-voter', candidateHash: 'marco-deluca' }] };
+  const loss = { ...base, id: 'loss', votes: [{ voterHash: 'private-voter', candidateHash: 'giulia-ferrero' }] };
+  const state = {
+    settings: {},
+    groups: [{ id: 'health', name: 'Public Healthcare Circle' }, { id: 'hidden', validationStatus: 'preview' }],
+    groupElections: [
+      win, loss,
+      { ...base, id: 'no-winner' },
+      { ...loss, id: 'open', status: 'open' },
+      { ...loss, id: 'non-candidate', candidates: ['giulia-ferrero'] },
+      { ...loss, id: 'preview', validationStatus: 'preview' },
+      { ...loss, id: 'hidden-group', groupId: 'hidden' },
+      { ...loss, id: 'removed-group', groupId: 'removed' },
+    ],
+  };
+  const profile = buildDelegateProfile(state, 'marco-deluca');
+  assert.deepEqual(profile.endorsements.elections.map(({ id, outcome }) => [id, outcome]), [
+    ['win', 'won'], ['loss', 'lost'], ['no-winner', 'no_winner'],
+  ]);
+  assert.equal(profile.endorsements.electionWins, 1);
+  assert.equal(profile.deliberationScore.components.endorsement, 5, 'losses leave the advisory score unchanged');
+  assert.doesNotMatch(JSON.stringify(profile.endorsements), /private-voter/);
+  state.settings.modules = { groups: false };
+  assert.deepEqual(buildDelegateProfile(state, 'marco-deluca').endorsements.elections, []);
+});

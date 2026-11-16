@@ -14,19 +14,25 @@ import { escapeHtml } from '../../../shared/utils/text.js';
 import { formatTimestamp } from '../../../shared/utils/time.js';
 import { renderIssuerPill, renderPager, renderPreviewPill } from '../../../interfaces/http/views/shared.js';
 import { renderActorLabel, resolveHandleForHash } from '../../../interfaces/http/views/actorLabel.js';
+import { withDirectoryBrowse } from '../../../interfaces/http/views/directoryBrowse.js';
 
-export function groupHref(groupId, view = 'overview', { kind = '', page = 1 } = {}) {
+export function groupHref(groupId, view = 'overview', { kind = '', page = 1, browse, election } = {}) {
   const query = new URLSearchParams({ group: groupId });
   if (view !== 'overview') query.set('view', view);
   if (view === 'activity' && kind) query.set('kind', kind);
   if (view === 'activity' && page > 1) query.set('page', String(page));
-  return `/groups?${query}`;
+  if (view === 'decisions' && election) query.set('election', election);
+  return withDirectoryBrowse(`/groups?${query}`, browse);
+}
+
+export function groupElectionHref(groupId, election, browse) {
+  return `${groupHref(groupId, 'decisions', { election, browse })}#election-${encodeURIComponent(election)}`;
 }
 
 export const GROUP_VIEWS = ['overview', 'members', 'decisions', 'activity', 'settings'];
 
-function groupLink(group, className = '') {
-  return `<a ${className ? `class="${className}" ` : ''}href="${escapeHtml(groupHref(group.id))}" data-partial>${escapeHtml(group.name || 'Group')}</a>`;
+function groupLink(group, browse, className = '') {
+  return `<a ${className ? `class="${className}" ` : ''}href="${escapeHtml(groupHref(group.id, 'overview', { browse }))}" data-partial>${escapeHtml(group.name || 'Group')}</a>`;
 }
 
 export const GROUPS_PAGE_SIZE = 20;
@@ -44,7 +50,8 @@ export function listGroupDirectoryRows(groups = [], { query = '' } = {}) {
     .map(({ group }) => ({ group, depth: 0 }));
 }
 
-export function renderGroupList(groups, { rows, query = '' } = {}) {
+export function renderGroupList(groups, { rows, browse = {} } = {}) {
+  const { query = '' } = browse;
   if (!groups.length) return '<p class="muted">No groups yet. Create a group to start a workspace.</p>';
   const visible = rows || buildGroupTree(groups);
   if (!visible.length) {
@@ -57,7 +64,7 @@ export function renderGroupList(groups, { rows, query = '' } = {}) {
       <li style="--group-depth: ${Math.min(depth, 3)}">
         <article class="discussion record-card">
           ${lineage ? `<p class="muted small">Branch of ${escapeHtml(lineage)}</p>` : ''}
-          <h3>${groupLink(group)}</h3>
+          <h3>${groupLink(group, browse)}</h3>
           ${group.description ? `<p>${escapeHtml(group.description)}</p>` : ''}
           <footer class="discussion__meta">
             <span class="muted small">${memberCount(group)}</span>
@@ -75,8 +82,9 @@ function memberCount(group) {
   return `${count} ${count === 1 ? 'member' : 'members'}`;
 }
 
-export function groupWorkspaceData(group, person, state, { view, manage, groups, activity = {} }) {
+export function groupWorkspaceData(group, person, state, { view, manage, groups, browse, activity = {}, election }) {
   const role = getGroupMemberRole(group, person?.pidHash);
+  const formAction = (action) => escapeHtml(withDirectoryBrowse(action, browse));
   const views = [['overview', 'Overview'], ['members', 'Members'], ['decisions', 'Decisions'], ['activity', 'Activity']];
   if (manage) views.push(['settings', 'Settings']);
   const policy = getGroupPolicy(state, group.id);
@@ -92,7 +100,7 @@ export function groupWorkspaceData(group, person, state, { view, manage, groups,
     : '';
   const canChangeMembership = person?.pidHash && evaluateAction(state, person, 'post').allowed;
   const membership = canChangeMembership ? `
-    <form class="workspace-heading__actions" method="post" action="/groups" data-enhance="groups">
+    <form class="workspace-heading__actions" method="post" action="${formAction('/groups')}" data-enhance="groups">
       <input type="hidden" name="groupId" value="${escapeHtml(group.id)}" />
       <input type="hidden" name="returnView" value="${view}" />
       <input type="hidden" name="action" value="${role ? 'leave' : 'join'}" />
@@ -105,16 +113,19 @@ export function groupWorkspaceData(group, person, state, { view, manage, groups,
       children: listChildGroups(state, group.id).filter(({ id }) => visibleIds.has(id)),
       laneLinks,
       privateLanes: lanes.length && !canReadLanes,
-      recent: renderRecentActivity(group, state, listActivity()),
+      recent: renderRecentActivity(group, state, listActivity(), browse),
+      browse,
     }),
-    activity: () => renderActivity(group, state, listActivity(), { ...activity, manage }),
-    members: () => renderRolePanel(group, state, { role, manage }),
-    decisions: () => renderDecisions(group, person, state, manage),
-    settings: () => renderSettings(group, policy),
+    activity: () => renderActivity(group, state, listActivity(), { ...activity, manage, browse }),
+    members: () => renderRolePanel(group, state, { role, manage, formAction }),
+    decisions: () => renderDecisions(group, person, state, { manage, formAction, election }),
+    settings: () => renderSettings(group, policy, formAction),
   };
   return {
     groupTitle: escapeHtml(group.name || 'Group'),
-    groupLineage: ancestors.map((ancestor) => `<span aria-hidden="true">/</span> ${groupLink(ancestor)}`).join(' '),
+    groupDirectoryHref: escapeHtml(withDirectoryBrowse('/groups', browse, 'page')),
+    groupDirectoryLabel: browse?.query || browse?.page > 1 ? 'Back to results' : 'All groups',
+    groupLineage: ancestors.map((ancestor) => `<span aria-hidden="true">/</span> ${groupLink(ancestor, browse)}`).join(' '),
     groupSummary: group.description ? `<p class="workspace-heading__summary">${escapeHtml(group.description)}</p>` : '',
     groupStatus: `<span class="pill ghost">${memberCount(group)}</span>
       <span class="pill ghost">${role ? formatRoleLabel(role) : 'Not a member'}</span>
@@ -122,13 +133,13 @@ export function groupWorkspaceData(group, person, state, { view, manage, groups,
       ${renderPreviewPill(group)}`,
     groupMembership: membership,
     groupSections: views.map(([key, label]) =>
-      `<a href="${escapeHtml(groupHref(group.id, key))}" data-partial${view === key ? ' aria-current="page"' : ''}>${label}</a>`,
+      `<a href="${escapeHtml(groupHref(group.id, key, { browse }))}" data-partial${view === key ? ' aria-current="page"' : ''}>${label}</a>`,
     ).join(''),
     groupContent: content[view](),
   };
 }
 
-function renderGroupOverview(group, { children, laneLinks, privateLanes, recent }) {
+function renderGroupOverview(group, { children, laneLinks, privateLanes, recent, browse }) {
   return `
     <section class="panel stack" data-composer-section="group-overview" data-section-label="Group overview">
       <h2>Group work</h2>
@@ -137,7 +148,7 @@ function renderGroupOverview(group, { children, laneLinks, privateLanes, recent 
       ${!privateLanes && !laneLinks ? '<p class="muted">This group has no active discussion or proposal lanes.</p>' : ''}
       <h3>Categories</h3>
       <p>${group.topics?.length ? escapeHtml(group.topics.join(' · ')) : 'No categories declared.'}</p>
-      ${children.length ? `<div><h3>Branches</h3><ul>${children.map((child) => `<li>${groupLink(child)}</li>`).join('')}</ul></div>` : ''}
+      ${children.length ? `<div><h3>Branches</h3><ul>${children.map((child) => `<li>${groupLink(child, browse)}</li>`).join('')}</ul></div>` : ''}
       ${recent}
     </section>`;
 }
@@ -194,10 +205,10 @@ const ACTIVITY_TONES = {
   election_closed: 'closed',
 };
 
-function activityRecordLink(group, record) {
+function activityRecordLink(group, record, browse) {
   if (!record) return '';
   if (record.kind === 'election') {
-    const href = `${groupHref(group.id, 'decisions')}#election-${record.id}`;
+    const href = groupElectionHref(group.id, record.id, browse);
     return `<a href="${escapeHtml(href)}" data-partial>${escapeHtml(record.title)}</a>`;
   }
   const title = record.kind === 'discussion' ? excerpt(record.title, 90) : record.title || 'Untitled proposal';
@@ -212,7 +223,7 @@ function excerpt(text, limit) {
   return value.length > limit ? `${value.slice(0, limit - 1).trimEnd()}…` : value;
 }
 
-function describeActivity(event, group, state) {
+function describeActivity(event, group, state, browse) {
   const actor = event.actorHash ? renderActorLabel(state, event.actorHash, { showHash: false }) : '';
   const record = event.record;
   // A record the viewer can no longer open keeps its event but not its title or link.
@@ -231,7 +242,7 @@ function describeActivity(event, group, state) {
     }[event.type] || `${noun} changed`;
     return `${escapeHtml(withheld)}. <span class="muted">You cannot open it from here.</span>`;
   }
-  const link = activityRecordLink(group, record);
+  const link = activityRecordLink(group, record, browse);
   const by = actor ? ` by ${actor}` : '';
   switch (event.type) {
     case 'group_created': return actor ? `${actor} created the group` : 'The group was created';
@@ -285,12 +296,12 @@ function activityKindLabel(event) {
   return 'Membership';
 }
 
-function renderActivityRow(event, group, state) {
+function renderActivityRow(event, group, state, browse) {
   const tone = ACTIVITY_TONES[event.type] || 'neutral';
   const time = formatTimestamp(event.at);
   return `
     <li class="activity-row activity-row--${tone}">
-      <p class="activity-row__what">${describeActivity(event, group, state)}</p>
+      <p class="activity-row__what">${describeActivity(event, group, state, browse)}</p>
       <p class="activity-row__meta muted small">
         <span>${escapeHtml(activityKindLabel(event))}</span>
         ${time ? ` · <time datetime="${escapeHtml(event.at)}">${escapeHtml(time)}</time>` : ''}
@@ -298,21 +309,21 @@ function renderActivityRow(event, group, state) {
     </li>`;
 }
 
-function renderActivityList(events, group, state) {
-  return `<ul class="activity-list">${events.map((event) => renderActivityRow(event, group, state)).join('')}</ul>`;
+function renderActivityList(events, group, state, browse) {
+  return `<ul class="activity-list">${events.map((event) => renderActivityRow(event, group, state, browse)).join('')}</ul>`;
 }
 
-function renderRecentActivity(group, state, events) {
+function renderRecentActivity(group, state, events, browse) {
   if (!events.length) return '';
   return `
     <div class="stack">
       <h3>Recent activity</h3>
-      ${renderActivityList(events.slice(0, 3), group, state)}
-      <a href="${escapeHtml(groupHref(group.id, 'activity'))}" data-partial>View all activity</a>
+      ${renderActivityList(events.slice(0, 3), group, state, browse)}
+      <a href="${escapeHtml(groupHref(group.id, 'activity', { browse }))}" data-partial>View all activity</a>
     </div>`;
 }
 
-function renderActivity(group, state, events, { kind = '', page = 1, manage = false } = {}) {
+function renderActivity(group, state, events, { kind = '', page = 1, manage = false, browse } = {}) {
   const counts = countGroupActivity(events);
   const selected = kind === 'settings' && !manage ? '' : kind;
   const filtered = selected ? events.filter((event) => event.family === selected) : events;
@@ -321,16 +332,16 @@ function renderActivity(group, state, events, { kind = '', page = 1, manage = fa
   // visible so the member can see which filter emptied the list.
   const filters = ACTIVITY_FILTERS.filter(([key]) => !key || counts[key] || key === selected);
   const nav = events.length ? `<nav class="filter-links" aria-label="Filter group activity">
-      ${filters.map(([key, label]) => `<a class="filter-links__link" href="${escapeHtml(groupHref(group.id, 'activity', { kind: key }))}"${key === selected ? ' aria-current="page"' : ''} data-partial>${escapeHtml(label)} <span class="filter-links__count">${counts[key] || 0}</span></a>`).join('')}
+      ${filters.map(([key, label]) => `<a class="filter-links__link" href="${escapeHtml(groupHref(group.id, 'activity', { kind: key, browse }))}"${key === selected ? ' aria-current="page"' : ''} data-partial>${escapeHtml(label)} <span class="filter-links__count">${counts[key] || 0}</span></a>`).join('')}
     </nav>` : '';
   let body;
   if (!events.length) {
     body = '<p class="muted">Nothing has happened in this group yet. Elections, lane posts, and moves up a level will appear here.</p>';
   } else if (!filtered.length) {
     const label = ACTIVITY_FILTERS.find(([key]) => key === selected)?.[1] || 'matching';
-    body = `<p class="muted">No ${escapeHtml(label.toLowerCase())} activity in this group yet. <a href="${escapeHtml(groupHref(group.id, 'activity'))}" data-partial>Show all activity</a></p>`;
+    body = `<p class="muted">No ${escapeHtml(label.toLowerCase())} activity in this group yet. <a href="${escapeHtml(groupHref(group.id, 'activity', { browse }))}" data-partial>Show all activity</a></p>`;
   } else {
-    body = renderActivityList(pageInfo.items, group, state);
+    body = renderActivityList(pageInfo.items, group, state, browse);
   }
   return `
     <section class="panel stack" data-composer-section="group-activity" data-section-label="Group activity">
@@ -340,13 +351,13 @@ function renderActivity(group, state, events, { kind = '', page = 1, manage = fa
       ${body}
       ${renderPager(pageInfo, {
         baseHref: '/groups',
-        query: { group: group.id, view: 'activity', kind: selected },
+        query: { group: group.id, view: 'activity', kind: selected, q: browse?.query, directoryPage: browse?.page > 1 ? browse.page : '' },
         label: 'events',
       })}
     </section>`;
 }
 
-function renderRolePanel(group, state, { role: viewerRole, manage }) {
+function renderRolePanel(group, state, { role: viewerRole, manage, formAction }) {
   const members = group.members || [];
   const rows = (viewerRole || manage ? members : [])
     .map((hash) => {
@@ -354,7 +365,7 @@ function renderRolePanel(group, state, { role: viewerRole, manage }) {
       const label = renderActorLabel(state, hash, { showHash: false });
       const control = manage
         ? `
-          <form class="form-inline" method="post" action="/groups/roles" data-enhance="groups">
+          <form class="form-inline" method="post" action="${formAction('/groups/roles')}" data-enhance="groups">
             <input type="hidden" name="groupId" value="${escapeHtml(group.id)}" />
             <input type="hidden" name="memberHash" value="${escapeHtml(hash)}" />
             <select name="role" aria-label="Role for @${escapeHtml(resolveHandleForHash(state, hash))}">
@@ -397,7 +408,7 @@ export function renderParentOptions(groups) {
 
 // "Who works on what": the categories groups have declared, and who each group currently
 // puts forward for them. This is the discovery path for topic-scoped delegation.
-export function renderCategoryDirectory(state, person) {
+export function renderCategoryDirectory(state, person, browse) {
   const rows = buildCategoryDirectory(state);
   if (!rows.length) {
     return '<p class="muted">No group has declared a category yet. Add topics to a group to appear here.</p>';
@@ -407,7 +418,7 @@ export function renderCategoryDirectory(state, person) {
       const groupNames = row.groups
         .map((group) => {
           const lineage = group.lineage.length ? `${group.lineage.join(' / ')} / ` : '';
-          return groupLink({ ...group, name: lineage + group.name }, 'pill ghost');
+          return groupLink({ ...group, name: lineage + group.name }, browse, 'pill ghost');
         })
         .join(' ');
       const delegates = row.delegates.length
@@ -450,14 +461,14 @@ export function renderCategoryDirectory(state, person) {
     .join('\n');
   return `<div class="list-stack">${items}</div>`;
 }
-function renderSettings(group, policy) {
+function renderSettings(group, policy, formAction) {
   const groupId = escapeHtml(group.id);
   return `
     <section class="panel stack" data-composer-section="group-settings" data-section-label="Group settings">
       <h2>Group settings</h2>
       <details class="note">
         <summary>Group policy</summary>
-        <form class="form-inline" method="post" action="/groups/policy" data-enhance="groups">
+        <form class="form-inline" method="post" action="${formAction('/groups/policy')}" data-enhance="groups">
           <input type="hidden" name="groupId" value="${groupId}" />
           <label>Election mode
             <select name="electionMode">
@@ -500,7 +511,7 @@ function renderSettings(group, policy) {
       </details>
       <details class="note">
         <summary>Group categories</summary>
-        <form class="form-inline" method="post" action="/groups/topics" data-enhance="groups">
+        <form class="form-inline" method="post" action="${formAction('/groups/topics')}" data-enhance="groups">
           <input type="hidden" name="groupId" value="${groupId}" />
           <label>Categories (comma separated, use Parent / Child for subcategories)
             <input name="topics" value="${escapeHtml((group.topics || []).join(', '))}" placeholder="Energy, Energy / Solar" />
@@ -511,7 +522,7 @@ function renderSettings(group, policy) {
       </details>
       <details class="note">
         <summary>Set preferred delegate</summary>
-        <form class="form-inline" method="post" action="/groups/delegate" data-enhance="groups">
+        <form class="form-inline" method="post" action="${formAction('/groups/delegate')}" data-enhance="groups">
           <input type="hidden" name="groupId" value="${groupId}" />
           <label>Topic <input name="topic" placeholder="general" /></label>
           <label>Delegate <input name="delegateHash" placeholder="@handle" required /></label>
@@ -522,13 +533,13 @@ function renderSettings(group, policy) {
     </section>`;
 }
 
-function renderDecisions(group, person, state, manage) {
+function renderDecisions(group, person, state, { manage, formAction, election }) {
   const groupId = escapeHtml(group.id);
   const canVote = isGroupMember(group, person?.pidHash) && evaluateAction(state, person, 'vote').allowed;
   const delegates = (group.delegates || []).map((delegate) => `
     <li>${escapeHtml(delegate.topic || 'general')} · ${renderActorLabel(state, delegate.delegateHash, { showHash: false })}
       <span class="muted small">Priority ${Number(delegate.priority) || 0}</span></li>`).join('');
-  const elections = renderElections(listElections(state, group.id), state, { canVote, manage, voterHash: person?.pidHash });
+  const elections = renderElections(listElections(state, group.id), state, { canVote, manage, voterHash: person?.pidHash, formAction, election });
   return `
     <section class="panel stack" data-composer-section="group-decisions" data-section-label="Group decisions">
       <h2>Delegate elections</h2>
@@ -538,7 +549,7 @@ function renderDecisions(group, person, state, manage) {
       ${delegates ? `<ul>${delegates}</ul>` : '<p class="muted small">No preferred delegates have been set.</p>'}
       ${manage ? `<details class="note">
         <summary>Start a new election</summary>
-        <form class="stack" method="post" action="/groups" data-enhance="groups">
+        <form class="stack" method="post" action="${formAction('/groups')}" data-enhance="groups">
           <input type="hidden" name="action" value="startElection" />
           <input type="hidden" name="groupId" value="${groupId}" />
           <label class="field">
@@ -558,7 +569,7 @@ function renderDecisions(group, person, state, manage) {
 // Decisions reads like a ballot record: elections that still need a vote come
 // first, then the current result for each category, and earlier results for the
 // same category fold into a disclosure so a long history stays scannable.
-function renderElections(elections, state, { canVote, manage, voterHash }) {
+function renderElections(elections, state, { canVote, manage, voterHash, formAction, election }) {
   if (!elections.length) return '<p class="muted small">No elections yet. Group admins can start one for a category the group covers.</p>';
   const open = elections.filter((election) => election.status !== 'closed');
   const closed = elections
@@ -575,13 +586,13 @@ function renderElections(elections, state, { canVote, manage, voterHash }) {
       current.push(election);
     }
   }
-  const card = (election) => renderElectionCard(election, state, { canVote, manage, voterHash });
+  const card = (election) => renderElectionCard(election, state, { canVote, manage, voterHash, formAction });
   return `
     <h3>Open elections <span class="muted small">(${open.length})</span></h3>
     ${open.length ? `<ul class="election-list">${open.map(card).join('')}</ul>` : '<p class="muted small">No election is open.</p>'}
     <h3>Current results <span class="muted small">(${current.length})</span></h3>
     ${current.length ? `<ul class="election-list">${current.map(card).join('')}</ul>` : '<p class="muted small">No election has closed yet.</p>'}
-    ${earlier.length ? `<details class="note">
+    ${earlier.length ? `<details class="note"${earlier.some((entry) => entry.id === election) ? ' open' : ''}>
       <summary>Earlier results (${earlier.length})</summary>
       <ul class="election-list">${earlier.map(card).join('')}</ul>
     </details>` : ''}
@@ -599,7 +610,7 @@ function describeWinMethod(winner) {
   }
 }
 
-function renderElectionCard(election, state, { canVote, manage, voterHash }) {
+function renderElectionCard(election, state, { canVote, manage, voterHash, formAction }) {
   const tally = election.votes || [];
   const isOpen = election.status !== 'closed';
   const topicLabel = escapeHtml(election.topic || 'general');
@@ -632,7 +643,7 @@ function renderElectionCard(election, state, { canVote, manage, voterHash }) {
         ${!isOpen && !winner?.candidateHash ? '<p class="muted small">Closed without a winner.</p>' : ''}
         <p class="muted small">${tally.length} ${tally.length === 1 ? 'ballot' : 'ballots'}${method ? ` · ${escapeHtml(method)}` : ''}${closedAt ? ` · Closed <time datetime="${escapeHtml(election.closedAt)}">${escapeHtml(closedAt)}</time>` : ''}${ownBallot ? ' · You voted' : ''}</p>
         ${isOpen && canVote ? `
-          <form class="form-inline" method="post" action="/groups" data-enhance="groups">
+          <form class="form-inline" method="post" action="${formAction('/groups')}" data-enhance="groups">
             <input type="hidden" name="action" value="voteElection" />
             <input type="hidden" name="electionId" value="${electionId}" />
             <select name="candidateHash" aria-label="First choice">${options('', ownBallot?.candidateHash)}</select>
@@ -641,7 +652,7 @@ function renderElectionCard(election, state, { canVote, manage, voterHash }) {
             <button type="submit" class="ghost">${ownBallot ? 'Change vote' : 'Vote'}</button>
           </form>` : ''}
         ${isOpen && manage ? `
-          <form class="form-inline" method="post" action="/groups" data-enhance="groups">
+          <form class="form-inline" method="post" action="${formAction('/groups')}" data-enhance="groups">
             <input type="hidden" name="action" value="closeElection" />
             <input type="hidden" name="electionId" value="${electionId}" />
             <button type="submit" class="ghost">Close and pick winner</button>

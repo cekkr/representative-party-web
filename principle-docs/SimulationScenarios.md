@@ -809,15 +809,17 @@ working. `/delegation` shows freshness pills; a test asserts resolution changes.
 **A8.1** `GET /delegates/{hash}` for `@marco.deluca` — **[drive]**
 → delegation counts, vote history, group endorsements, public bio, advisory
 deliberation score — and, after **A5.5**, a lost election on the record next to
-the accumulated delegations. That juxtaposition is the §9.3.2 dashboard doing
-its job.
+the accumulated delegations. The result names Giulia Ferrero and opens the
+closed Waiting lists election on the group’s Decisions view.
 → The score is **advisory and must stay so**. A binding score would be an
 imperative mandate wearing a number.
 
 **A8.4** `GET /delegates` — search `sanna` — **[drive]**
 → the People directory finds Valentina by handle fragment, shows role and
 delegation counts. Members discover delegates by *browsing people*, never by
-pasting hashes; the delegation form's datalist draws from the same directory.
+pasting hashes. After opening Valentina’s Endorsements, Back to results
+returns to the same `sanna` search. The delegation form’s datalist draws from
+the same directory.
 
 **A8.2** `GET /transactions` — **[drive]**
 → every draft, revision, signature, status change, vote, and delegation

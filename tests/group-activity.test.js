@@ -114,7 +114,7 @@ test('group Activity lists elections, lane work, and moves under the source gate
     const list = rows(html);
     assert.match(list[0], /A contribution moved up to Public Healthcare Circle\. <span class="muted">You cannot open it from here/);
     assert.doesNotMatch(html, /Palermo CUP/, 'a moved record the viewer cannot read keeps no title');
-    assert.ok(list.some((row) => /The <a href="[^"]+view=decisions#election-[^"]+" data-partial>Healthcare \/ Waiting lists<\/a> election closed: .*sofia\.bianchi.* won with 1 ballot/.test(row)));
+    assert.ok(list.some((row) => /The <a href="[^"]+view=decisions&amp;election=[^"]+#election-[^"]+" data-partial>Healthcare \/ Waiting lists<\/a> election closed: .*sofia\.bianchi.* won with 1 ballot/.test(row)));
     assert.ok(list.some((row) => /irene\.fabbri.* declined the request to move <a href="\/petitions\?group=[^"]+&amp;proposal=[^"]+" data-partial>Conditional intramoenia<\/a> up/.test(row)));
     assert.ok(list.some((row) => /sofia\.bianchi.* asked to move .*Conditional intramoenia.* up to Public Healthcare Circle/.test(row)));
     assert.ok(list.some((row) => /sofia\.bianchi.* joined the group/.test(row)));
