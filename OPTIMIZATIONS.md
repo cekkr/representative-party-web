@@ -24,7 +24,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Cache petition discussion stance counts (support/concern/question/note) to avoid recomputing summaries on every render.
 - Precompute petition comment summaries (last comment time, stance counts, argument node totals) per petition to reduce repeated passes during render.
 - Cache vote and signature tallies per petition (or update incrementally on new votes/signatures) to avoid full scans on every proposal render.
-- Memoize petition argument-map trees and structured-outline rendering so large proposal pages avoid repeated traversal work.
+- Consider caching proposal thread structure and rendered outlines for high-volume records. Invalidate thread data when a note changes or its visibility changes.
+- Build a lane-local search index for proposal text, evidence, and resolved category paths when collection scans become costly. Keep preview visibility and topic renames part of index invalidation.
 - Cache sorted viewport element lists and build locator indexes in `agent-viewport` when running many assertions to avoid repeated sort/filter passes.
 - Cache delegate profile stats (delegations, votes, activity totals) to avoid scanning full collections on every profile view.
 - `renderActorLabel`/`resolveHandleForHash` call `findSessionByHash` per actor per render (feeds/lists can resolve the same hashes repeatedly); build a per-request hash→handle memo (the session index is already cached, but the lookup + fallback synthesis repeats) when rendering large lists.
@@ -70,15 +71,14 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Omit the redundant “Updated” byline when a proposal’s latest timestamp is its creation time.
 - Old fragment-only proposal bookmarks scroll to the summary on their original collection page. The server receives no fragment, so old bookmarks outside the current collection cannot resolve directly. Prefer canonical proposal URLs in every producer.
-- Preserve the newly submitted proposal note as a focus target after enhanced POST. Today the successful redirect opens Discussion and focuses its heading. An explicit note destination would shorten the return on long discussions.
+- Add proposal reply alerts for the parent author under the existing proposal-comment preference. Apply the stored lane and preview gates and deduplicate against a proposal-author or mention alert.
+- Focus the newly submitted note after an enhanced proposal POST. Replies currently return to the parent note and new contributions return to the heading.
 - Finish migrating the remaining `callout is-verbose` label/value dumps to the shared context panel (`interfaces/http/views/contextPanel.js`). `/petitions`, `/social`, the `/admin` circle-settings block, `/discussion`, and `/forum` are converted; `auth-eudi.html`'s three-line verifier callout (`hashOnlyMessage`/`policyNote`/`resumeHint`) still flattens facts and guidance into one muted list — fold it into `renderContextPanel` facts/guidance for full consistency.
-- Discussion, forum, social, and petition (proposal + deliberation) posts now share the feed head (avatar + `@handle` byline + timestamp). The only remaining `renderAuthorHashLine` author is the argument-map tree node (`petitionView.js`, rendered `tiny`), which is intentionally compact; revisit only if the argument map itself gets a richer layout. Delegation/groups/notifications cards are records/events, not author-attributed posts, so they carry no byline by design.
 - Scenario A's social lane now seeds 10 attributed posts, 6 typed follows, and a reshare (`journeySocial` in `scripts/party-journeys.js`), so `/social/feed` is populated and screenshot as `party-social`. Still missing from A2.13: a locked photo (multipart upload) with a view-request notification — add it so the provider-local media path is exercised in the party fixture too.
 - `/transactions` and `/extensions` return JSON to browsers even for `Accept: text/html`, so they are API endpoints with page-shaped URLs. Either give them SSR views (docs describe both as catalogs/audit views) or move them under an explicit `/api/` prefix; in-app links now route to `/admin#admin-transactions` and `/admin#extensions` instead.
 - `.pressure-case__classification` truncates its voice-type label with an ellipsis (e.g. "FUNDAMENTAL N…") but carries no `title` attribute, so the full value is not discoverable on hover. (The prior, worse bug — inbox cards sizing to their nowrap preview line and overflowing the column so right-aligned timestamps bled into the focused case — is fixed by constraining `.pressure-case-list` to `grid-template-columns: minmax(0, 1fr)` and adding `min-width: 0` to `.pressure-case`.)
 - Cachet, election and delegation topics render as their normalised match key (`healthcare / waiting lists`) on group cards, the delegate dashboard, the delegation chain and the delegate inbox ("Topic healthcare"), while the directory and breadcrumbs show the member's casing. Resolve a display label from the topic registry (or the declaring group's `topics`) in one shared helper and use it at every render point; keep the stored key for matching.
 - `/groups` opens with a `Handle: … · Hash: demo-…` line under the heading — a debug-style identity dump the shell already covers. Drop it or fold it into the context-panel chip row.
-- The argument-map node still carries an `Author: @handle` footer (`renderAuthorHashLine`) while every other card uses the byline head; revisit when the argument map gets a richer layout.
 - Extend the destination-heading and anchor focus used by partial navigation to explicit error summaries and changed records on form responses.
 - Canonicalize the URL after an enhanced scoped discussion POST so a reload or bookmark opens the same group lane as the rendered response.
 - Gate the wallet success page's social-wall shortcut on the Social module and provide Discussion as the primary return path in a conversation-only deployment.
@@ -144,6 +144,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Pilot libp2p gossipsub channels for social-lane event replication (with bounded replay + signature checks) to reduce HTTP gossip overhead on high-churn feeds.
 
 ## Completed
+
+- Proposal Threads renders each readable contribution once with the shared byline and its existing permalink. The reply form carries a validated parent instead of relying on a raw-id datalist.
 
 - Group browse renders summary rows without building each group's election, roster, and policy controls. Those sections render on their own group URLs.
 

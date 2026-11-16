@@ -1,12 +1,29 @@
-<section class="panel" id="petitions-filters" data-composer-section="petitions-filters" data-section-label="Stage filter">
-  <form class="form-inline" method="get" action="/petitions" data-enhance="petitions-filter">
-    {{petitionsFilterScope}}
-    <label class="field">
-      <span>Filter by stage</span>
-      <select name="stage">
-        {{stageFilterOptions}}
-      </select>
-    </label>
-    <button class="ghost" type="submit">Apply filter</button>
-  </form>
+<section class="panel" id="petitions-filters" aria-label="Proposal filters" data-composer-section="petitions-filters" data-section-label="Proposal filters">
+  <details class="form-toggle collection-filters" {{petitionsFiltersOpen}}>
+    <summary>Search and filter</summary>
+    <form class="form-grid" method="get" action="/petitions" data-enhance="petitions-filter">
+      {{petitionsFilterScope}}
+      <label class="field">
+        <span>Search proposals</span>
+        <input type="search" name="q" value="{{petitionsSearch}}" maxlength="120" />
+      </label>
+      <label class="field">
+        <span>Category</span>
+        <select name="topic">
+          <option value="">All categories</option>
+          {{petitionsTopicOptions}}
+        </select>
+      </label>
+      <label class="field">
+        <span>Filter by stage</span>
+        <select name="stage">
+          {{stageFilterOptions}}
+        </select>
+      </label>
+      <div class="cta-row">
+        <button class="ghost" type="submit">Apply filters</button>
+        {{petitionsClearFilters}}
+      </div>
+    </form>
+  </details>
 </section>

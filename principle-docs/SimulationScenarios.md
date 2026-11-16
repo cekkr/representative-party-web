@@ -625,12 +625,12 @@ read loop as three interactions by two agents.
 
 **A3.6** `@sofia.bianchi` — `POST /petitions/comment` — `stance=concern`, `argumentTitle=Regional competence` — **[drive]**
 `content=Healthcare organization is a regional competence under Title V: a national cap by specialty risks a conflict of competences. The realistic lever is national monitoring plus recovery plans, not a uniform constraint.`
-→ the argument-map node a constitutional lawyer would actually write.
+→ a concern with a title members can find in Discussion.
 
-**A3.9** `@marco.deluca` — `POST /petitions/comment` — `stance=support`, `argumentParentId=<A3.6's node>` — **[drive]**
+**A3.9** `@marco.deluca` — Reply on Sofia's note in Threads, then `POST /petitions/comment` — `stance=support`, `argumentParentId=<A3.6's note>` — **[drive]**
 `content=That is why the proposal attaches to the existing national platform under Law 107/2024: no new competence, only conditions tied to monitoring already in place.`
-→ a **rebuttal in the tree, not a new thread**. The argument map is only worth
-its code if the fixture contains an actual pro/con exchange under one node.
+→ the form names Regional competence. After posting, Marco returns to Threads
+and the reply sits beneath Sofia's concern with a link to her note.
 
 **A3.11** `@giulia.ferrero` — `POST /petitions/update` — **[drive]**
 `risks` and `implementationPlan` revised to answer **A3.4** (institutional-activity
@@ -1373,7 +1373,7 @@ the doc keeps those as case descriptors.
 | Revisions + diffs (deliberation → text) | A3.2, A3.11 | — |
 | Signatures → quorum / below-quorum persistence | A3.3, A3.14, A3.16 | — |
 | Stance-tagged deliberation + fact-check | A3.4–A3.6 | — |
-| Argument map (node + rebuttal) | A3.6 + A3.9 | — |
+| Threaded proposal discussion and rebuttal | A3.6 + A3.9 | — |
 | Notification preferences + observed read loop | A3.10/preferences, A3.10/observe, A3.10/read | — |
 | Pre-vote freeze (attributed) | A3.7 | — |
 | Signed vote envelopes + dissent in tally | A3.8 | — |

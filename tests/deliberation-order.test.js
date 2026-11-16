@@ -79,3 +79,27 @@ test('the ballot select starts on the member’s current vote, not on abstain', 
   assert.doesNotMatch(select, /<option value="abstain" selected>/);
   assert.match(html, />Change vote</);
 });
+
+test('Threads keeps every readable note in deep or malformed legacy branches', () => {
+  const petition = { id: 'p1', title: 'Conditional intramoenia', status: 'discussion' };
+  const chain = Array.from({ length: 8 }, (_, index) => ({
+    id: `note-${index}`,
+    argumentParentId: index ? `note-${index - 1}` : '',
+    content: `Note ${index}`,
+    createdAt: `2026-09-28T10:0${index}:00.000Z`,
+  }));
+  const comments = [
+    { id: 'orphan', argumentParentId: 'inaccessible', content: 'Orphaned note' },
+    { id: 'cycle-a', argumentParentId: 'cycle-b', content: 'Cycle A' },
+    { id: 'cycle-b', argumentParentId: 'cycle-a', content: 'Cycle B' },
+    ...chain.slice().reverse(),
+  ];
+  const { proposalContent } = renderProposalWorkspace(petition, {
+    state, scope: {}, browse: {}, signatures: [], comments, view: 'discussion', layout: 'threads',
+  });
+  const ids = [...proposalContent.matchAll(/id="proposal-note-([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(ids.filter((id) => id.startsWith('note-')), chain.map((note) => note.id));
+  assert.deepEqual(ids.slice().sort(), comments.map((note) => note.id).sort());
+  assert.equal((proposalContent.match(/class="discussion-list argument-children"/g) || []).length, 3);
+  assert.match(proposalContent, /The original claim is unavailable/);
+});

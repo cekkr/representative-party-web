@@ -11,7 +11,7 @@ import { createNotification, createNotificationWithOutbound } from '../../messag
 import { persistDiscussions, persistPetitions, persistVotes } from '../../../infra/persistence/storage.js';
 import { countSignatures, getQuorumAdvanceStage, hasSigned, signPetition } from '../signatures.js';
 import { buildFreezeSnapshot } from '../lifecycle.js';
-import { canReadProposal, proposalBrowseHref, proposalHref, readProposalBrowse, readProposalStance, resolveProposalScope } from '../proposalLinks.js';
+import { canReadProposal, proposalBrowseHref, proposalHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
 import { resolveNotificationPreferences } from '../../messaging/outbound.js';
 import { extractMentions } from '../../social/posts.js';
 import { findSessionByHandle, findSessionByHash } from '../../identity/sessions.js';
@@ -22,8 +22,8 @@ import { sendHtml, sendJson, sendRateLimit, sendRedirect } from '../../../shared
 import { readRequestBody } from '../../../shared/utils/request.js';
 import { escapeHtml, parseEvidenceLinks, sanitizeText } from '../../../shared/utils/text.js';
 import { parseBoolean } from '../../../shared/utils/parse.js';
-import { renderProposalCollection, renderProposalDiscussionFeed, renderProposalsPastWindow, renderProposalWorkspace } from '../../../interfaces/http/views/petitionView.js';
-import { renderPager } from '../../../interfaces/http/views/shared.js';
+import { renderProposalBrowseFields, renderProposalCollection, renderProposalDiscussionFeed, renderProposalsPastWindow, renderProposalWorkspace } from '../../../interfaces/http/views/petitionView.js';
+import { renderPager, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
 import { paginate } from '../../../shared/utils/pagination.js';
 import { getActorLabels, resolveHandleForHash, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
 import { renderPage } from '../../../interfaces/http/views/templates.js';
@@ -34,7 +34,8 @@ import { normalizeCommentStance } from '../../petitions/commentStance.js';
 import { getGovernanceSettings } from '../../governance/constitution.js';
 import { getTopicConfig } from '../../topics/topicGardenerClient.js';
 import { getTopicPreferences } from '../../topics/preferences.js';
-import { buildTopicOptions, renderTopicDatalist } from '../../../interfaces/http/views/topicHelpers.js';
+import { buildTopicOptions, renderTopicDatalist, renderTopicFilterOptions } from '../../../interfaces/http/views/topicHelpers.js';
+import { canonicalizeTopicKey } from '../../topics/topicMatch.js';
 import {
   DELEGATED_CHOICE,
   buildDelegatedBallot,
@@ -94,7 +95,9 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
   const activeGroupId = scope.ok ? scope.groupId : null;
   const petitions = filterVisibleEntries(state.petitions, state, (entry) => matchesGroupScope(entry, activeGroupId));
   const stageFilter = browse.stage || 'all';
-  const filtered = filterPetitionsByStage(petitions, stageFilter);
+  const { filtered, topics } = filterProposalCollection(petitions, state, browse);
+  const hasFilters = Boolean(browse.stage || browse.q || browse.topic);
+  const clearFilterHref = proposalBrowseHref(activeGroupId);
   const pageInfo = paginate(filtered, { page: browse.page });
   const pageBrowse = { ...browse, page: pageInfo.page };
   const petitionLookup = buildPetitionLookup(filtered);
@@ -120,14 +123,19 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
       petitionsScopeTabs: renderPetitionScopeTabs({ state, person, activeGroupId }),
       petitionsScopeNotice: scope.ok ? '' : `<p class="muted small">${escapeHtml(scope.message)}</p>`,
       petitionsFilterScope: activeGroupId ? `<input type="hidden" name="group" value="${escapeHtml(activeGroupId)}" />` : '',
+      petitionsSearch: escapeHtml(browse.q),
+      petitionsFiltersOpen: hasFilters ? 'open' : '',
+      petitionsTopicOptions: renderTopicFilterOptions(topics, canonicalizeTopicKey(browse.topic), canonicalizeTopicKey),
+      petitionsBrowseFields: renderProposalBrowseFields(pageBrowse),
+      petitionsClearFilters: hasFilters ? `<a class="ghost" href="${escapeHtml(clearFilterHref)}" data-partial>Clear filters</a>` : '',
       petitionsList: renderProposalCollection(pageInfo.items, {
         state, signatures, commentsByPetition, browse: pageBrowse, activeGroupId,
-        filteredEmpty: Boolean(browse.stage && petitions.length),
+        filteredEmpty: hasFilters && petitions.length > 0,
         createHref: canCompose ? createHref : '',
       }),
       petitionsPager: renderPager(pageInfo, {
         baseHref: '/petitions',
-        query: { stage: browse.stage, group: activeGroupId || '' },
+        query: { stage: browse.stage, q: browse.q, topic: browse.topic, group: activeGroupId || '' },
         label: 'proposals',
       }),
       petitionsGroupPicker: renderPetitionGroupPicker(state, person, activeGroupId),
@@ -169,8 +177,9 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
   const scope = resolveProposalScope(state, person, proposal);
   const requestedView = query.searchParams.get('view');
   const view = ['discussion', 'history', 'ballot'].includes(requestedView) ? requestedView : 'overview';
+  const discussion = view === 'discussion' ? readProposalDiscussion(query.searchParams) : {};
   if (!matchesGroupScope(proposal, readGroupScope(query.searchParams))) {
-    return sendRedirect(res, proposalHref(proposal, { ...browse, view, stance: readProposalStance(query.searchParams) }));
+    return sendRedirect(res, proposalHref(proposal, { ...browse, view, ...discussion }));
   }
 
   const canParticipate = canPostToGroupLane(state, person, scope.group, 'petitions');
@@ -182,8 +191,7 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
     person,
     pageKey: 'petitions',
     ...renderProposalWorkspace(proposal, {
-      state, person, scope, browse, view,
-      stance: view === 'discussion' ? readProposalStance(query.searchParams) : '',
+      state, person, scope, browse, view, ...discussion,
       signatures: filterVisibleEntries(state.signatures, state, (entry) => entry.petitionId === id),
       comments: view === 'discussion'
         ? filterVisibleEntries(state.discussions, state, (entry) => entry.petitionId === id)
@@ -228,8 +236,13 @@ function requirePetitionAction(res, state, person, petitionId, { requireMembersh
 }
 
 function redirectToProposal(res, proposal, view, body = {}) {
-  const browse = readProposalBrowse(new URLSearchParams({ stage: body.browseStage || '', page: body.browsePage || '' }));
-  return sendRedirect(res, proposalHref(proposal, { ...browse, view }));
+  const params = new URLSearchParams({
+    stage: body.browseStage || '',
+    q: body.browseSearch || '',
+    topic: body.browseTopic || '',
+    page: body.browsePage || '',
+  });
+  return sendRedirect(res, proposalHref(proposal, { ...readProposalBrowse(params), view, layout: body.discussionLayout }));
 }
 
 function renderPetitionScopeTabs({ state, person, activeGroupId }) {
@@ -952,6 +965,9 @@ export async function postPetitionComment({ req, res, state }) {
   const resolvedArgumentParent = argumentParentId
     ? findVisibleEntry(state.discussions, state, (entry) => entry.id === argumentParentId && entry.petitionId === petitionId)
     : null;
+  if (argumentParentId && !resolvedArgumentParent) {
+    return sendJson(res, 404, { error: 'missing_parent', message: 'That note is no longer available in this discussion. Choose a note to reply to and try again.' });
+  }
   let topicId = petition.topicId || null;
   let topicPath = Array.isArray(petition.topicPath) ? petition.topicPath : [];
   if (!topicId) {
@@ -969,7 +985,7 @@ export async function postPetitionComment({ req, res, state }) {
     content,
     factCheck: Boolean(factCheck),
     argumentTitle,
-    argumentParentId: resolvedArgumentParent ? argumentParentId : '',
+    argumentParentId,
     evidenceLinks,
     authorHash: person?.pidHash || 'anonymous',
     createdAt: new Date().toISOString(),
@@ -986,7 +1002,7 @@ export async function postPetitionComment({ req, res, state }) {
       stance,
       factCheck: Boolean(factCheck),
       argumentTitle: argumentTitle || null,
-      argumentParentId: resolvedArgumentParent ? argumentParentId : null,
+      argumentParentId: argumentParentId || null,
       evidenceLinks,
     },
   });
@@ -1078,9 +1094,28 @@ function normalizeStageFilter(value) {
   return normalized === 'open' ? 'vote' : normalized;
 }
 
-function filterPetitionsByStage(petitions = [], stageFilter = 'all') {
-  if (stageFilter === 'all') return petitions;
-  return petitions.filter((petition) => normalizeStageFilter(petition.status) === stageFilter);
+function filterProposalCollection(petitions, state, { stage, q, topic }) {
+  const search = q.toLowerCase();
+  const selectedTopic = canonicalizeTopicKey(topic);
+  const topics = new Map();
+  const topicCache = new Map();
+  const filtered = petitions.filter((proposal) => {
+    const breadcrumb = resolveTopicBreadcrumb(proposal, state, topicCache);
+    const parts = breadcrumb.split(/[>/]/).map((part) => part.trim()).filter(Boolean);
+    const paths = parts.map((_, i) => parts.slice(0, i + 1).join(' / '));
+    const keys = paths.map(canonicalizeTopicKey);
+    paths.forEach((path, i) => topics.set(keys[i], path));
+    if (stage && normalizeStageFilter(proposal.status) !== stage) return false;
+    if (selectedTopic && !keys.includes(selectedTopic)) return false;
+    return !search || [
+      proposal.title, proposal.summary, proposal.body, breadcrumb,
+      proposal.problem, proposal.proposedAction, proposal.impact, proposal.risks, proposal.implementationPlan,
+      proposal.evidenceSummary,
+      ...(Array.isArray(proposal.evidenceLinks) ? proposal.evidenceLinks : []),
+    ].some((value) => String(value || '').toLowerCase().includes(search));
+  });
+  if (selectedTopic && !topics.has(selectedTopic)) topics.set(selectedTopic, topic);
+  return { filtered, topics: [...topics.values()].sort((a, b) => a.localeCompare(b, 'en')) };
 }
 
 function renderStageFilterOptions(selected = 'all') {

@@ -53,6 +53,7 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   }
   const outsiderHeaders = { Cookie: outsider.cookie };
   assert.doesNotMatch((await fetchText(laneUrl, { headers: outsiderHeaders })).text, /Conditional intramoenia/);
+  assert.doesNotMatch((await fetchText(`${laneUrl}&q=intramoenia`, { headers: outsiderHeaders })).text, /Conditional intramoenia/);
   for (const view of ['overview', 'discussion', 'history', 'ballot']) {
     const privateUrl = new URL(proposalUrl);
     privateUrl.searchParams.set('view', view);
@@ -80,6 +81,9 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   assert.doesNotMatch(publicProposal.text, /action="\/petitions\/(?:sign|vote|update|comment)"/);
   const publicWrite = await write('comment', { content: 'Unauthorized reply' }, outsider);
   assert.equal(publicWrite.status, 403);
+  const publicDiscussion = await fetchText(`${proposalUrl}&view=discussion&layout=threads`, { headers: outsiderHeaders });
+  assert.match(publicDiscussion.text, /Private mention for @tommaso\.ricci/);
+  assert.doesNotMatch(publicDiscussion.text, /href="[^"]*reply=|action="\/petitions\/comment/);
 
   const comment = await write('comment', {
     content: 'Use the published CUP data, @tommaso.ricci.', browseStage: 'draft', browsePage: '2',

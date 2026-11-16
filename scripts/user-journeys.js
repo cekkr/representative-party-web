@@ -391,7 +391,7 @@ async function journeyProposalToVote(browser) {
 
   // Deliberate with a stance tag.
   await visit(nadia, `/petitions?proposal=${petitionId}&view=discussion`);
-  await selectOption(nadia, `select[name="stance"]`, 'support');
+  await nadia.click('#proposal-comment input[name="stance"][value="support"]');
   await typeInto(nadia, `textarea[name="content"]`, 'Three shifts is enough to see the pattern without disrupting the rota.');
   await submitNear(nadia, `textarea[name="content"]`);
   await expectText(nadia, 'without disrupting the rota', 'deliberation note appears on the proposal');

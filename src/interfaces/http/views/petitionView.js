@@ -7,7 +7,6 @@ import {
 } from '../../../modules/petitions/commentStance.js';
 import {
   describeLaneScope,
-  renderAuthorHashLine,
   renderEmptyState,
   renderEvidenceLinks,
   renderIssuerPill,
@@ -29,13 +28,12 @@ import { proposalBrowseHref, proposalHref, resolveProposalScope } from '../../..
 import { describePromotionTrail } from '../../../modules/groups/promotion.js';
 import { describeProposalWindow, listProposalsPastWindow } from '../../../modules/petitions/windows.js';
 
-const MAX_ARGUMENT_NODES = 60;
-const MAX_ARGUMENT_DEPTH = 4;
+const MAX_INDENTED_REPLY_DEPTH = 2;
 
 export function renderProposalCollection(proposals, { state, signatures, commentsByPetition, browse, activeGroupId, filteredEmpty, createHref }) {
   if (!proposals.length) {
     if (filteredEmpty) {
-      return `<p>No proposals match this stage. <a href="${escapeHtml(proposalBrowseHref(activeGroupId))}" data-partial>Clear stage filter</a>.</p>`;
+      return `<p>No proposals match these filters. <a href="${escapeHtml(proposalBrowseHref(activeGroupId))}" data-partial>Clear filters</a>.</p>`;
     }
     return `<div class="onboarding-card">
       <h3>No proposals yet</h3>
@@ -99,20 +97,27 @@ export function renderProposalsPastWindow(state, person, { now = Date.now() } = 
     </section>`;
 }
 
+export function renderProposalBrowseFields(browse) {
+  return [
+    ['browseStage', browse.stage],
+    ['browseSearch', browse.q],
+    ['browseTopic', browse.topic],
+    ['browsePage', browse.page > 1 ? browse.page : ''],
+  ].filter(([, value]) => value).map(([name, value]) =>
+    `<input type="hidden" name="${name}" value="${escapeHtml(String(value))}" />`,
+  ).join('');
+}
+
 export function renderProposalWorkspace(proposal, options) {
   const {
-    state, person, scope, browse, view, stance = '', signatures, comments, votes,
+    state, person, scope, browse, view, stance = '', layout = '', reply = '', signatures, comments, votes,
     allowEditing, allowSigning, allowCommenting, allowVoting, canVote, canModerate,
   } = options;
   const revisions = Array.isArray(proposal.versions) ? proposal.versions : [];
   const stage = normalizeStage(proposal.status);
   const signature = buildSignatureBuckets(signatures, person).get(proposal.id) || { count: 0, signed: false };
   const href = (target) => escapeHtml(proposalHref(proposal, { ...browse, view: target }));
-  const returnFields = `
-    ${browse.stage ? `<input type="hidden" name="browseStage" value="${escapeHtml(browse.stage)}" />` : ''}
-    ${browse.page > 1 ? `<input type="hidden" name="browsePage" value="${browse.page}" />` : ''}
-  `;
-  const formFields = `<input type="hidden" name="petitionId" value="${escapeHtml(proposal.id)}" />${returnFields}`;
+  const formFields = `<input type="hidden" name="petitionId" value="${escapeHtml(proposal.id)}" />${renderProposalBrowseFields(browse)}`;
   const sections = [
     ['overview', 'Overview'],
     ['discussion', 'Discussion'],
@@ -135,10 +140,11 @@ export function renderProposalWorkspace(proposal, options) {
   let content;
   let action = '';
   if (view === 'discussion') {
-    const stanceHref = (key) => escapeHtml(proposalHref(proposal, { ...browse, view: 'discussion', stance: key }));
-    content = renderDiscussionBlock(proposal, comments, state, { allowCommenting, formFields, stance, stanceHref });
-    if (allowCommenting && stage !== 'closed') {
-      action = '<a class="cta" href="#proposal-comment">Add a contribution</a>';
+    const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, ...options }));
+    const canComment = allowCommenting && stage !== 'closed';
+    content = renderDiscussionBlock(proposal, comments, state, { canComment, formFields, stance, layout, reply, discussionHref });
+    if (canComment) {
+      action = `<a class="cta" href="#proposal-comment">${reply ? 'Go to the form' : 'Add a contribution'}</a>`;
     }
   } else if (view === 'history') {
     content = renderRevisionHistory(proposal, state, href);
@@ -640,80 +646,81 @@ function renderRevisionHistory(petition, state, href) {
   `;
 }
 
-function renderDiscussionBlock(petition, comments, state, { allowCommenting, formFields, stance = '', stanceHref }) {
-  const count = comments.length;
-  const disabled = petition.status === 'closed';
-  // Stored newest-first; a deliberation reads oldest-first so a rebuttal follows the
-  // objection it answers.
+function renderDiscussionBlock(petition, comments, state, { canComment, formFields, stance, layout, reply, discussionHref }) {
   const ordered = comments.slice().sort(sortByCreatedAt);
-  const shown = stance ? ordered.filter((comment) => normalizeCommentStance(comment?.stance) === stance) : ordered;
+  const shown = stance ? ordered.filter((comment) => normalizeCommentStance(comment.stance) === stance) : ordered;
   const shownIds = new Set(shown.map((comment) => comment.id));
-  const discussionList = shown.length || !stance
-    ? renderPetitionComments(shown, state, {
-      argumentTitles: indexArgumentTitles(comments),
-      // A rebuttal whose claim is filtered out still names it, and links to it in the
-      // unfiltered deliberation instead of to an anchor that is not on the page.
-      parentHref: (parentId) => (shownIds.has(parentId) || !stanceHref ? '' : stanceHref('')),
-    })
-    : `<p>No note on this proposal is marked ${escapeHtml(getCommentStanceLabel(stance))} yet. <a href="${stanceHref('')}" data-partial>Show all notes</a>.</p>`;
-  const stanceFilter = stanceHref ? renderStanceFilter(comments, stance, stanceHref) : '';
-  const stanceSummary = stanceFilter ? '' : renderCommentStanceSummary(comments);
-  const argumentData = collectArgumentNodes(comments);
-  const argumentMap = renderArgumentMap(argumentData, state);
-  const argumentDatalistId = `argument-map-${petition.id}`;
-  const argumentDatalist = renderArgumentDatalist(argumentData.nodes, argumentDatalistId);
+  const titles = indexArgumentTitles(ordered);
+  const replyTitle = canComment && titles.get(reply);
+  const unfilteredHref = discussionHref({ stance: '' });
+  const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(id))}`;
+  const renderNote = (comment) => renderPetitionComment(comment, state, {
+    parentLabel: titles.get(comment.argumentParentId),
+    parentHref: comment.argumentParentId ? noteHref(comment.argumentParentId) : '',
+    permalink: `${unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(comment.id))}`,
+    replyHref: canComment ? `${discussionHref({ reply: comment.id })}#proposal-comment` : '',
+  });
+  const discussionList = shown.length
+    ? layout === 'threads' ? renderArgumentThreads(shown, renderNote)
+      : `<ul class="discussion-list">${shown.map((note) => `<li>${renderNote(note)}</li>`).join('')}</ul>`
+    : stance
+      ? `<p>No note on this proposal is marked ${escapeHtml(getCommentStanceLabel(stance))} yet. <a href="${unfilteredHref}" data-partial>Show all notes</a>.</p>`
+      : renderEmptyState('No discussion notes yet.', { size: 'small' });
   return `
     <section class="panel stack" id="petitions-discussion" data-composer-section="petitions-discussion" data-section-label="Proposal discussion">
-      <h2>Discussion <span class="muted small">(${count})</span></h2>
-      ${stanceFilter}
-      ${stanceSummary ? `<p class="muted small">${escapeHtml(stanceSummary)}</p>` : ''}
-      <div class="discussion-list">
-        ${discussionList}
-      </div>
-      ${argumentMap}
-      ${
-        disabled
-          ? '<p class="muted small">Discussion closed.</p>'
-          : allowCommenting ? `
-      <form class="stack" id="proposal-comment" method="post" action="/petitions/comment" data-enhance="petitions">
-        ${formFields}
-        <label class="field">
-          <span>Comment type</span>
-          <select name="stance">
-            ${renderCommentStanceOptions('comment')}
-          </select>
-        </label>
-        <label class="field">
-          <span>Comment</span>
-          <textarea name="content" rows="2" placeholder="Add a discussion note" required></textarea>
-        </label>
-        <details class="note">
-          <summary>Argument map (optional)</summary>
+      <header class="proposal-discussion-heading">
+        <h2>Discussion <span class="muted small">(${comments.length})</span></h2>
+        ${comments.length ? `
+          <nav class="filter-links" aria-label="Discussion layout">
+            <a class="filter-links__link" href="${discussionHref({ layout: '' })}"${layout ? '' : ' aria-current="page"'} data-partial>Chronological</a>
+            <a class="filter-links__link" href="${discussionHref({ layout: 'threads' })}"${layout ? ' aria-current="page"' : ''} data-partial>Threads</a>
+          </nav>` : ''}
+        ${renderStanceFilter(comments, stance, (key) => discussionHref({ stance: key }))}
+      </header>
+      ${discussionList}
+      ${canComment && reply && !replyTitle ? `
+        <p id="proposal-comment" role="status">That note is unavailable. Choose Reply on a note to respond to it,
+          or <a href="${discussionHref()}#proposal-comment" data-partial>add a contribution</a>.</p>
+      ` : canComment ? `
+        <form class="stack proposal-contribution" id="proposal-comment" method="post" action="/petitions/comment${replyTitle ? `#proposal-note-${escapeHtml(encodeURIComponent(reply))}` : ''}" data-enhance="petitions">
+          ${formFields}
+          ${layout ? '<input type="hidden" name="discussionLayout" value="threads" />' : ''}
+          ${replyTitle ? `
+            <input type="hidden" name="argumentParentId" value="${escapeHtml(reply)}" />
+            <h3>Reply to a note</h3>
+            <p>Replying to <a href="${noteHref(reply)}"${shownIds.has(reply) ? '' : ' data-partial'}>“${escapeHtml(replyTitle)}”</a>.
+              <a href="${discussionHref()}#proposal-comment" data-partial>Cancel reply</a>
+            </p>` : `<h3>Add a contribution</h3>
+            <p class="muted small">Posting to ${escapeHtml(petition.title)}.</p>`}
+          <fieldset class="contribution-stance">
+            <legend>Stance</legend>
+            <div class="contribution-stance__choices">
+              ${listCommentStances().map(({ value, label }) => `
+                <label><input type="radio" name="stance" value="${value}"${value === 'comment' ? ' checked' : ''} /> ${escapeHtml(label)}</label>
+              `).join('')}
+            </div>
+          </fieldset>
           <label class="field">
-            <span>Argument title</span>
-            <input name="argumentTitle" placeholder="Claim or evidence headline" />
+            <span>Title (optional)</span>
+            <input name="argumentTitle" maxlength="120" />
           </label>
           <label class="field">
-            <span>Builds on (pick an argument from the map)</span>
-            <input name="argumentParentId" list="${escapeHtml(argumentDatalistId)}" placeholder="Start typing a claim title" />
+            <span>Contribution</span>
+            <textarea name="content" rows="3" maxlength="800" required></textarea>
           </label>
-          ${argumentDatalist}
-          <p class="muted small">Use short titles to map pro/con threads and link related notes.</p>
-        </details>
-        <label class="field">
-          <span>Evidence / citations (optional)</span>
-          <textarea name="evidenceLinks" rows="2" placeholder="https://example.org/report"></textarea>
-        </label>
-        <p class="muted small">One URL per line.</p>
-        <label class="field checkbox">
-          <input type="checkbox" name="factCheck" value="yes" />
-          <span>Request fact check for this comment</span>
-        </label>
-        <p class="muted small">Replying to ${escapeHtml(petition.title)}.</p>
-        <button class="cta" type="submit">Post comment</button>
-      </form>
-      ` : '<p class="muted small">Posting requires access to this proposal’s discussion.</p>'
-      }
+          <label class="field">
+            <span>Evidence / citations (optional)</span>
+            <textarea name="evidenceLinks" rows="2" aria-describedby="proposal-evidence-help"></textarea>
+          </label>
+          <p class="muted small" id="proposal-evidence-help">One URL per line.</p>
+          <label class="field checkbox">
+            <input type="checkbox" name="factCheck" value="yes" />
+            <span>Request fact check for this contribution</span>
+          </label>
+          <button class="cta" type="submit">${replyTitle ? 'Post reply' : 'Post contribution'}</button>
+        </form>
+      ` : `<p class="muted small">${normalizeStage(petition.status) === 'closed'
+        ? 'Discussion closed.' : 'Posting requires access to this proposal’s discussion.'}</p>`}
     </section>
   `;
 }
@@ -735,62 +742,39 @@ function ownArgumentTitle(node) {
   return node?.argumentParentId && title === 'Argument note' ? '' : title;
 }
 
-function describeArgumentParent(parentId, titles, base = '') {
-  const title = titles?.get(parentId);
-  return title
-    ? `<a href="${base}#proposal-note-${escapeHtml(parentId)}"${base ? ' data-partial' : ''}>Builds on “${escapeHtml(title)}”</a>`
-    : 'The original claim is unavailable.';
-}
-
-function renderPetitionComments(comments, state, { argumentTitles, parentHref = () => '' } = {}) {
-  if (!comments.length) {
-    return renderEmptyState('No discussion notes yet.', { size: 'small' });
-  }
-  return comments
-    .map((comment) => {
-      const evidenceLinks = Array.isArray(comment.evidenceLinks) ? comment.evidenceLinks : [];
-      const stanceLabel = getCommentStanceLabel(comment.stance);
-      const factCheckPill = comment.factCheck ? '<span class="pill warning">Fact check</span>' : '';
-      const argumentPill =
-        comment.argumentTitle || comment.argumentParentId ? '<span class="pill ghost">Argument map</span>' : '';
-      const evidencePill = evidenceLinks.length ? '<span class="pill ghost">Evidence</span>' : '';
-      const createdAt = formatTimestamp(comment.createdAt);
-      const argumentTitle = ownArgumentTitle(comment)
-        ? `<p class="muted small">Argument: ${escapeHtml(ownArgumentTitle(comment))}</p>`
-        : '';
-      const argumentParent = comment.argumentParentId
-        ? `<p class="muted small">${describeArgumentParent(comment.argumentParentId, argumentTitles, parentHref(comment.argumentParentId))}</p>`
-        : '';
-      const stanceKey = normalizeCommentStance(comment.stance);
-      const coloredStance = `<span class="pill stance stance--${escapeHtml(stanceKey)}">${escapeHtml(stanceLabel)}</span>`;
-      return `
-        <article class="discussion comment-card comment-card--${escapeHtml(stanceKey)}" id="proposal-note-${escapeHtml(comment.id)}">
-          <div class="topic-head">
-            ${renderActorAvatar(state, comment.authorHash || 'anonymous', { size: 'sm' })}
-            <div class="topic-info">
-              <div class="topic-byline">
-                <span class="topic-author">${renderActorLabel(state, comment.authorHash || 'anonymous')}</span>
-                ${createdAt ? `<time class="topic-time muted small" datetime="${escapeHtml(comment.createdAt)}">${escapeHtml(createdAt)}</time>` : ''}
-              </div>
-              <div class="topic-meta">
-                ${coloredStance}
-                ${factCheckPill}
-                ${argumentPill}
-                ${evidencePill}
-                ${renderPreviewPill(comment)}
-                ${renderIssuerPill(comment)}
-              </div>
-            </div>
+function renderPetitionComment(comment, state, { parentLabel, parentHref, permalink, replyHref }) {
+  const evidenceLinks = Array.isArray(comment.evidenceLinks) ? comment.evidenceLinks : [];
+  const stance = normalizeCommentStance(comment.stance);
+  const title = ownArgumentTitle(comment);
+  return `
+    <article class="discussion comment-card comment-card--${stance}" id="proposal-note-${escapeHtml(comment.id)}">
+      <header class="topic-head">
+        ${renderActorAvatar(state, comment.authorHash || 'anonymous', { size: 'sm' })}
+        <div class="topic-info">
+          <div class="topic-byline">
+            <span class="topic-author">${renderActorLabel(state, comment.authorHash || 'anonymous')}</span>
+            <span class="topic-time muted small">${renderTimeValue(comment.createdAt)}</span>
           </div>
-          ${argumentTitle}
-          ${argumentParent}
-          <p>${escapeHtml(comment.content)}</p>
-          ${renderEvidenceLinks(evidenceLinks)}
-          <a class="small" href="#proposal-note-${escapeHtml(comment.id)}">Permalink</a>
-        </article>
-      `;
-    })
-    .join('\n');
+          <div class="topic-meta">
+            <span class="pill stance stance--${stance}">${escapeHtml(getCommentStanceLabel(stance))}</span>
+            ${comment.factCheck ? '<span class="pill warning">Fact check</span>' : ''}
+            ${renderPreviewPill(comment)}
+            ${renderIssuerPill(comment)}
+          </div>
+        </div>
+      </header>
+      ${title ? `<h3>${escapeHtml(title)}</h3>` : ''}
+      ${comment.argumentParentId ? `<p class="muted small">${parentLabel
+        ? `<a href="${parentHref}"${parentHref.startsWith('#') ? '' : ' data-partial'}>Builds on “${escapeHtml(parentLabel)}”</a>`
+        : 'The original claim is unavailable.'}</p>` : ''}
+      <p>${escapeHtml(comment.content)}</p>
+      ${renderEvidenceLinks(evidenceLinks)}
+      <footer class="comment-card__actions small">
+        <a href="${permalink}" data-partial>Permalink</a>
+        ${replyHref ? `<a href="${replyHref}" data-partial>Reply</a>` : ''}
+      </footer>
+    </article>
+  `;
 }
 
 export function renderProposalDiscussionFeed(items, state, browse) {
@@ -807,11 +791,10 @@ export function renderProposalDiscussionFeed(items, state, browse) {
       const stanceKey = normalizeCommentStance(comment.stance);
       const stancePill = `<span class="pill stance stance--${escapeHtml(stanceKey)}">${escapeHtml(stanceLabel)}</span>`;
       const factCheckPill = comment.factCheck ? '<span class="pill warning">Fact check</span>' : '';
-      const argumentPill =
-        comment.argumentTitle || comment.argumentParentId ? '<span class="pill ghost">Argument map</span>' : '';
+      const replyPill = comment.argumentParentId ? '<span class="pill ghost">Reply</span>' : '';
       const evidencePill = evidenceLinks.length ? '<span class="pill ghost">Evidence</span>' : '';
-      const argumentLine = comment.argumentTitle
-        ? `<p class="muted small">Argument: ${escapeHtml(comment.argumentTitle)}</p>`
+      const argumentLine = ownArgumentTitle(comment)
+        ? `<p class="muted small">${escapeHtml(ownArgumentTitle(comment))}</p>`
         : '';
       const createdAt = formatTimestamp(comment.createdAt);
       return `
@@ -827,7 +810,7 @@ export function renderProposalDiscussionFeed(items, state, browse) {
               <div class="topic-meta">
                 ${stancePill}
                 ${factCheckPill}
-                ${argumentPill}
+                ${replyPill}
                 ${evidencePill}
                 ${renderPreviewPill(comment)}
                 ${renderIssuerPill(comment)}
@@ -869,16 +852,6 @@ function formatStageLabel(stage) {
   return stage.charAt(0).toUpperCase() + stage.slice(1);
 }
 
-function renderCommentStanceOptions(selected = 'comment') {
-  const normalized = normalizeCommentStance(selected);
-  return listCommentStances()
-    .map((entry) => {
-      const isSelected = entry.value === normalized ? 'selected' : '';
-      return `<option value="${escapeHtml(entry.value)}" ${isSelected}>${escapeHtml(entry.label)}</option>`;
-    })
-    .join('');
-}
-
 // The Discussion filter: each link is a GET view of the same deliberation, so Back,
 // bookmarks, and JavaScript-off all work. Counts always describe every note.
 function renderStanceFilter(comments, selected, stanceHref) {
@@ -898,117 +871,48 @@ function renderStanceFilter(comments, selected, stanceHref) {
   </nav>`;
 }
 
-function renderCommentStanceSummary(comments) {
-  if (!comments.length) return '';
-  const counts = { support: 0, concern: 0, question: 0, comment: 0 };
-  for (const comment of comments) {
-    const key = normalizeCommentStance(comment?.stance);
-    if (counts[key] !== undefined) {
-      counts[key] += 1;
-    }
-  }
-  const parts = [];
-  if (counts.support) parts.push(`Support ${counts.support}`);
-  if (counts.concern) parts.push(`Concern ${counts.concern}`);
-  if (counts.question) parts.push(`Question ${counts.question}`);
-  if (counts.comment) parts.push(`Notes ${counts.comment}`);
-  return parts.join(' · ');
-}
-
-function collectArgumentNodes(comments = []) {
-  const nodes = comments.filter((comment) => comment?.argumentTitle || comment?.argumentParentId);
-  const sorted = nodes.slice().sort(sortByCreatedAt);
-  const truncated = sorted.length > MAX_ARGUMENT_NODES;
-  const limited = truncated ? sorted.slice(sorted.length - MAX_ARGUMENT_NODES) : sorted;
-  return { nodes: limited, total: sorted.length, truncated };
-}
-
-function renderArgumentMap(argumentData, state) {
-  if (!argumentData || !argumentData.nodes.length) return '';
-  const { nodes, total, truncated } = argumentData;
-  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
-  const childMap = new Map();
+function renderArgumentThreads(notes, renderNote) {
+  const ids = new Set(notes.map((note) => note.id));
+  const children = new Map();
   const roots = [];
-
-  for (const node of nodes) {
-    const parentId = node.argumentParentId;
-    if (parentId && parentId !== node.id && nodeMap.has(parentId)) {
-      const list = childMap.get(parentId) || [];
-      list.push(node);
-      childMap.set(parentId, list);
+  for (const note of notes) {
+    const parent = note.argumentParentId;
+    if (!ids.has(parent) || parent === note.id) {
+      roots.push(note);
     } else {
-      roots.push(node);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(note);
     }
-  }
-
-  roots.sort(sortByCreatedAt);
-  for (const list of childMap.values()) {
-    list.sort(sortByCreatedAt);
   }
 
   const visited = new Set();
-  const titles = indexArgumentTitles(nodes);
-  const items = roots.map((node) => renderArgumentNode(node, childMap, visited, 0, state, titles)).join('');
-  const truncatedNote = truncated
-    ? `<p class="muted small">Showing latest ${nodes.length} of ${total} argument nodes.</p>`
-    : '';
-  return `
-    <details class="note argument-map">
-      <summary>Argument map (${total})</summary>
-      ${truncatedNote}
-      <ul class="argument-list">
-        ${items}
-      </ul>
-    </details>
-  `;
-}
+  const renderBranch = (note, depth) => {
+    if (visited.has(note.id)) return '';
+    visited.add(note.id);
+    const card = renderNote(note);
+    const replies = children.get(note.id) || [];
+    if (depth === MAX_INDENTED_REPLY_DEPTH) {
+      // Keep deep branches readable without hiding replies or growing the DOM depth.
+      const pending = replies.slice().reverse();
+      const continuation = [];
+      while (pending.length) {
+        const reply = pending.pop();
+        if (visited.has(reply.id)) continue;
+        visited.add(reply.id);
+        continuation.push(`<li>${renderNote(reply)}</li>`);
+        const descendants = children.get(reply.id) || [];
+        for (let i = descendants.length - 1; i >= 0; i--) pending.push(descendants[i]);
+      }
+      return `<li>${card}</li>${continuation.join('')}`;
+    }
+    const nested = replies.map((reply) => renderBranch(reply, depth + 1)).join('');
+    return `<li>${card}${nested ? `<ul class="discussion-list argument-children">${nested}</ul>` : ''}</li>`;
+  };
 
-function renderArgumentNode(node, childMap, visited, depth, state, titles) {
-  if (!node || visited.has(node.id) || depth > MAX_ARGUMENT_DEPTH) return '';
-  visited.add(node.id);
-  const stanceLabel = getCommentStanceLabel(node.stance);
-  const stancePill = `<span class="pill ghost">${escapeHtml(stanceLabel)}</span>`;
-  const factCheckPill = node.factCheck ? '<span class="pill warning">Fact check</span>' : '';
-  const previewPill = renderPreviewPill(node);
-  const createdAt = formatTimestamp(node.createdAt);
-  const title = ownArgumentTitle(node) || (node.argumentParentId ? 'Reply' : 'Argument note');
-  const shortId = String(node.id || '').slice(0, 8);
-  const parentHint = node.argumentParentId ? describeArgumentParent(node.argumentParentId, titles) : '';
-  const content = node.content ? `<p>${escapeHtml(node.content)}</p>` : '';
-  const author = renderAuthorHashLine(node.authorHash, { size: 'tiny', state });
-  const children = childMap.get(node.id) || [];
-  const childItems = children.map((child) => renderArgumentNode(child, childMap, visited, depth + 1, state, titles)).join('');
-  const childBlock = childItems ? `<ul class="argument-children">${childItems}</ul>` : '';
-  return `
-    <li>
-      <div class="argument-node">
-        <div class="discussion__meta">
-          ${stancePill}
-          ${factCheckPill}
-          ${previewPill}
-          ${renderIssuerPill(node)}
-          ${createdAt ? `<span class="muted small">${escapeHtml(createdAt)}</span>` : ''}
-        </div>
-        <p class="small"><strong>${escapeHtml(title)}</strong> <span class="muted tiny">#${escapeHtml(shortId)}</span></p>
-        ${parentHint ? `<p class="muted tiny">${parentHint}</p>` : ''}
-        ${content}
-        ${author}
-      </div>
-      ${childBlock}
-    </li>
-  `;
-}
-
-function renderArgumentDatalist(nodes = [], datalistId = 'argument-map-options') {
-  if (!nodes.length) return '';
-  const options = nodes
-    .map((node) => {
-      const label = ownArgumentTitle(node) || truncateText(node.content || 'Argument note', 80);
-      const stanceLabel = getCommentStanceLabel(node.stance);
-      return `<option value="${escapeHtml(node.id)}">${escapeHtml(label)} · ${escapeHtml(stanceLabel)}</option>`;
-    })
-    .join('');
-  return `<datalist id="${escapeHtml(datalistId)}">${options}</datalist>`;
+  // Records from older stores can have missing parents or cycles. Render each
+  // visible note once even when none of the notes in a cycle has a root.
+  const items = [...roots, ...notes].map((note) => renderBranch(note, 0)).join('');
+  return `<ul class="discussion-list argument-threads">${items}</ul>`;
 }
 
 function resolveStructuredFields(petition) {

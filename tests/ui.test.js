@@ -1535,7 +1535,7 @@ test('UI admin reviews topic anchor suggestions and logs history', { timeout: 60
   await page.waitForFunction(() => document.body.textContent.includes('No anchor suggestions'));
 });
 
-test('UI petition discussion exposes evidence prompt (agent viewport)', { timeout: 60000 }, async (t) => {
+test('UI proposal search and threaded replies work with ordinary HTML', { timeout: 60000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });
   t.after(async () => server.stop());
@@ -1543,7 +1543,7 @@ test('UI petition discussion exposes evidence prompt (agent viewport)', { timeou
   const session = await createVerifiedSession(server.baseUrl, { pidHash: 'evidence-ui' });
   const draft = await postForm(
     `${server.baseUrl}/petitions`,
-    { title: 'Evidence UI', summary: 'Testing evidence prompt', body: '' },
+    { title: 'Conditional intramoenia', summary: 'Suspend intramoenia where public waiting times exceed the regional maximum.', topic: 'Healthcare / Waiting lists' },
     { cookie: session.cookie },
   );
 
@@ -1557,7 +1557,15 @@ test('UI petition discussion exposes evidence prompt (agent viewport)', { timeou
   await configurePage(page, server.baseUrl);
   await setSessionCookie(page, server.baseUrl, session.sessionId);
   await page.setJavaScriptEnabled(false);
-  await page.goto(draft.url, { waitUntil: 'networkidle0' });
+  await page.goto(`${server.baseUrl}/petitions`, { waitUntil: 'networkidle0' });
+  await page.click('#petitions-filters summary');
+  await page.type('#petitions-filters input[name="q"]', 'regional maximum');
+  await page.select('#petitions-filters select[name="topic"]', 'Healthcare');
+  await Promise.all([page.waitForNavigation(), page.click('#petitions-filters button[type="submit"]')]);
+  assert.equal(new URL(page.url()).searchParams.get('topic'), 'Healthcare');
+  const proposalId = new URL(draft.url).searchParams.get('proposal');
+  await Promise.all([page.waitForNavigation(), page.click(`#petition-${proposalId} h3 a`)]);
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'regional maximum');
   const discussion = await page.$('nav[aria-label="Proposal sections"] a[href*="view=discussion"]');
   await Promise.all([page.waitForNavigation(), discussion.click()]);
   await page.$eval('#proposal-comment', (form) => form.scrollIntoView({ block: 'center' }));
@@ -1571,6 +1579,33 @@ test('UI petition discussion exposes evidence prompt (agent viewport)', { timeou
   ]);
   assert.equal(new URL(page.url()).searchParams.get('view'), 'discussion');
   assert.match(await page.$eval('#petitions-discussion', (panel) => panel.innerText), /Attach the published waiting-list report/);
+  await Promise.all([
+    page.waitForNavigation(),
+    page.click('nav[aria-label="Discussion layout"] a[href*="layout=threads"]'),
+  ]);
+  await page.setViewport({ width: 320, height: 600 });
+  await page.focus('.argument-threads a[href*="reply="]');
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.match(await page.$eval('#proposal-comment', (form) => form.innerText), /Replying to “Attach the published waiting-list report.”/);
+  await page.click('#proposal-comment input[name="stance"][value="support"]');
+  await page.type('#proposal-comment textarea[name="content"]', 'Use the published CUP data from ASP Bari.');
+  await Promise.all([page.waitForNavigation(), page.click('#proposal-comment button[type="submit"]')]);
+  assert.equal(new URL(page.url()).searchParams.get('layout'), 'threads');
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'regional maximum');
+  assert.equal(new URL(page.url()).searchParams.get('reply'), null);
+  assert.match(await page.$eval('.argument-children article', (card) => card.innerText), /Use the published CUP data from ASP Bari/);
+  assert.match(new URL(page.url()).hash, /^#proposal-note-/);
+
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      const overflows = await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+        return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+      }, theme);
+      assert.equal(overflows, false, `${theme} discussion fits at ${width} px`);
+    }
+  }
 });
 
 // An expanded compose form is taller than a short viewport. Two layout choices break

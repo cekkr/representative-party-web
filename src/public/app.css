@@ -1699,29 +1699,6 @@ ul.plain li:last-child {
   margin: 0 0 0.25rem;
 }
 
-.argument-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: 0.75rem;
-}
-
-.argument-node {
-  border: 1px dashed var(--border);
-  border-radius: 0.9rem;
-  padding: 0.75rem;
-  background: hsl(var(--inset-3-hsl) / 0.55);
-}
-
-.argument-children {
-  list-style: none;
-  padding-left: 1.2rem;
-  margin: 0.5rem 0 0;
-  display: grid;
-  gap: 0.6rem;
-}
-
 .media-stack {
   display: grid;
   gap: 0.6rem;
@@ -1795,6 +1772,72 @@ ul.wall-feed {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+ul.discussion-list.argument-children {
+  margin-block-start: 0.7rem;
+  margin-inline-start: 0.4rem;
+  padding-inline-start: clamp(0.35rem, 1.4cqi, 0.85rem);
+  border-inline-start: 1px solid var(--border);
+}
+
+.proposal-discussion-heading {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: hsl(var(--info-hsl) / 0.08);
+}
+
+.proposal-discussion-heading h2 {
+  margin: 0;
+}
+
+.comment-card {
+  overflow-wrap: anywhere;
+}
+
+.comment-card__actions,
+.contribution-stance__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.comment-card__actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.proposal-contribution {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+  scroll-margin-block-start: 1rem;
+}
+
+.contribution-stance {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.contribution-stance legend {
+  padding-inline: 0.25rem;
+}
+
+.contribution-stance__choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 36px;
+}
+
+.contribution-stance__choices input {
+  inline-size: auto;
+  margin: 0;
 }
 
 .contribution-link {

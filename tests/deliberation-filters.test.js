@@ -32,6 +32,8 @@ test('proposal Discussion filters notes by stance without losing the deliberatio
     title: 'Conditional intramoenia',
     summary: 'Suspend intramoenia where public waiting times exceed the regional maximum.',
     topic: 'Healthcare / Waiting lists',
+    proposedAction: 'Publish waiting times for each ASL.',
+    evidenceLinks: 'https://www.salute.gov.it/monitoring',
   }, { ...giulia, partial: true });
   const petitionId = new URL(draft.url).searchParams.get('proposal');
   assert.ok(petitionId);
@@ -55,6 +57,17 @@ test('proposal Discussion filters notes by stance without losing the deliberatio
   assert.equal(noteIds(all).length, 3);
   assert.match(all, /comment-card--support/);
   assert.match(all, /comment-card--concern/);
+
+  const threadsUrl = `${allUrl}&layout=threads`;
+  const threads = await read(threadsUrl, true);
+  const [, concernId] = noteIds(all);
+  assert.deepEqual(noteIds(threads), noteIds(all), 'each contribution has one anchor');
+  const childList = threads.split('<ul class="discussion-list argument-children">')[1];
+  assert.ok(childList.startsWith(`<li>\n    <article class="discussion comment-card comment-card--concern" id="proposal-note-${concernId}"`));
+  const reply = await read(`${threadsUrl}&stance=concern&reply=${concernId}`);
+  assert.match(reply, /Replying to <a[^>]*>“Specialist flight”<\/a>/);
+  assert.match(reply, new RegExp(`name="argumentParentId" value="${concernId}"`));
+  assert.match(reply, /name="discussionLayout" value="threads"/);
 
   for (const partial of [false, true]) {
     const concerns = await read(`${allUrl}&stance=concern`, partial);
@@ -80,6 +93,44 @@ test('proposal Discussion filters notes by stance without losing the deliberatio
 
   // The collection carries the same stage cue as a card band.
   assert.match(await read(`${baseUrl}/petitions`), new RegExp(`record-card record-card--draft" id="petition-${petitionId}"`));
+
+  const other = await postForm(`${baseUrl}/petitions`, {
+    title: 'Minimum wage coverage',
+    summary: 'Follow up with seasonal workers.',
+    topic: 'Labour / Minimum wage',
+  }, giulia);
+  const otherId = new URL(other.url).searchParams.get('proposal');
+  const crossProposal = await postForm(`${baseUrl}/petitions/comment`, {
+    petitionId: otherId, argumentParentId: concernId, content: 'This reply belongs elsewhere.',
+  }, marco);
+  assert.equal(crossProposal.status, 404);
+  assert.equal((await crossProposal.json()).error, 'missing_parent');
+  const unavailable = await read(`${baseUrl}/petitions?proposal=${otherId}&view=discussion&reply=${concernId}`);
+  assert.match(unavailable, /That note is unavailable/);
+  assert.doesNotMatch(unavailable, /Specialist flight|name="argumentParentId"/);
+
+  const filteredBrowse = `${baseUrl}/petitions?stage=draft&q=REGIONAL&topic=Healthcare`;
+  const filtered = await read(filteredBrowse);
+  assert.match(filtered, /<option value="Healthcare" selected>/);
+  assert.match(filtered, /Conditional intramoenia/);
+  assert.doesNotMatch(filtered, /Minimum wage coverage/);
+  assert.match(await read(`${baseUrl}/petitions?q=each+ASL`), /Conditional intramoenia/);
+  assert.match(await read(`${baseUrl}/petitions?q=salute.gov.it`), /Conditional intramoenia/);
+  assert.match(await read(`${baseUrl}/petitions?q=nonexistent`), /No proposals match these filters/);
+  const focused = await read(`${filteredBrowse}&proposal=${petitionId}&view=discussion`);
+  assert.match(focused, /href="\/petitions\?stage=draft&amp;q=REGIONAL&amp;topic=Healthcare" data-partial>Back to proposals/);
+  const posted = await comment({
+    content: 'Regional public contracts can retain specialists.',
+    argumentParentId: concernId,
+    discussionLayout: 'threads',
+    browseStage: 'draft',
+    browseSearch: 'REGIONAL',
+    browseTopic: 'Healthcare',
+  }, marco);
+  const destination = new URL(posted.url);
+  assert.deepEqual(Object.fromEntries(destination.searchParams), {
+    stage: 'draft', q: 'REGIONAL', topic: 'Healthcare', proposal: petitionId, view: 'discussion', layout: 'threads',
+  });
 });
 
 test('group Decisions separates open elections, current results, and earlier results', async (t) => {

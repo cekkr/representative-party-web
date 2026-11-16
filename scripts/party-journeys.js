@@ -801,6 +801,21 @@ async function journeyProposal(browser) {
     focus: '#petitions-active',
   });
 
+  await typeInto(giulia, '#petitions-filters input[name="q"]', 'intramoenia');
+  await selectOptionByLabel(giulia, '#petitions-filters select[name="topic"]', 'Healthcare');
+  await selectOption(giulia, '#petitions-filters select[name="stage"]', 'discussion');
+  await submitNear(giulia, '#petitions-filters input[name="q"]');
+  const result = await giulia.$$eval('#petitions-active .record-card h3 a', (links) => links.map((link) => link.textContent));
+  if (result.length === 1 && result[0].includes('Conditional intramoenia')) {
+    ok('topic subtree, search, and stage find the waiting-list proposal');
+  } else {
+    record('the proposal collection did not narrow to the waiting-list proposal');
+  }
+  await clickText(giulia, '#petitions-active .record-card h3 a', 'Conditional intramoenia');
+  await clickText(giulia, '.proposal-workspace > a', 'Back to proposals');
+  if (new URL(giulia.url()).searchParams.get('q') === 'intramoenia') ok('returning to proposals keeps the search');
+  else record('returning to proposals discarded the search');
+
   // A3.10 — establish the recipient's preference before another actor comments.
   await visit(giulia, '/notifications');
   await page_check(giulia, 'input[name="notifyProposalComments"]');
@@ -813,7 +828,7 @@ async function journeyProposal(browser) {
   // A3.4 — the reasonable dissent lands on the text itself.
   const luca = await member(browser, 'luca.esposito');
   await openProposal(luca, petitionId, 'discussion');
-  await selectOption(luca, `#petition-${petitionId} select[name="stance"]`, 'concern');
+  await luca.click('#proposal-comment input[name="stance"][value="concern"]');
   await typeInto(
     luca,
     `#petition-${petitionId} textarea[name="content"]`,
@@ -837,7 +852,7 @@ async function journeyProposal(browser) {
   // A3.6 — the constitutional lawyer's argument-map node.
   const sofia = await member(browser, 'sofia.bianchi');
   await openProposal(sofia, petitionId, 'discussion');
-  await selectOption(sofia, `#petition-${petitionId} select[name="stance"]`, 'concern');
+  await sofia.click('#proposal-comment input[name="stance"][value="concern"]');
   await typeInto(sofia, `#petition-${petitionId} input[name="argumentTitle"]`, 'Regional competence');
   await typeInto(
     sofia,
@@ -847,29 +862,36 @@ async function journeyProposal(browser) {
   await submitNear(sofia, `#petition-${petitionId} textarea[name="content"]`);
   await expectText(sofia, 'Regional competence', "the constitutional lawyer's argument-map node is recorded");
 
-  // A3.9 — a rebuttal in the tree, not a new thread: Marco picks her node from the map.
+  // A3.9 — Marco opens Threads and replies directly to Sofia's claim.
   await openProposal(marco, petitionId, 'discussion');
-  const parentNode = await marco.evaluate((id) => {
-    const options = [...document.querySelectorAll(`#argument-map-${id} option`)];
-    return options.find((o) => (o.textContent || '').includes('Regional competence'))?.value || null;
-  }, petitionId);
-  if (!parentNode) {
-    record('the argument map does not offer the "Regional competence" node to build on');
+  await clickText(marco, 'nav[aria-label="Discussion layout"] a', 'Threads');
+  const claim = await marco.$$('ul.argument-threads article');
+  let replyLink;
+  for (const note of claim) {
+    if (!(await note.$eval('h3', (title) => title.textContent).catch(() => '')).includes('Regional competence')) continue;
+    replyLink = await note.$('a[href*="reply="]');
+    break;
+  }
+  if (!replyLink) {
+    record('the Threads view does not offer a Reply action on "Regional competence"');
   } else {
-    await selectOption(marco, `#petition-${petitionId} select[name="stance"]`, 'support');
-    await typeInto(marco, `#petition-${petitionId} input[name="argumentParentId"]`, parentNode);
+    await replyLink.click();
+    await settle(marco);
+    await expectText(marco, 'Replying to “Regional competence”', 'the reply form names its parent claim');
+    await marco.click('#proposal-comment input[name="stance"][value="support"]');
     await typeInto(
       marco,
-      `#petition-${petitionId} textarea[name="content"]`,
+      '#proposal-comment textarea[name="content"]',
       "That is why the proposal attaches to the existing national platform under Law 107/2024: no new competence, only conditions tied to monitoring already in place.",
     );
-    await submitNear(marco, `#petition-${petitionId} textarea[name="content"]`);
+    await submitNear(marco, '#proposal-comment textarea[name="content"]');
+    await expectText(marco, 'Builds on “Regional competence”', 'the reply stays with the claim');
   }
 
   // A3.5 — a fact-check request against a specific claim.
   const valentina = await member(browser, 'valentina.sanna');
   await openProposal(valentina, petitionId, 'discussion');
-  await selectOption(valentina, `#petition-${petitionId} select[name="stance"]`, 'question');
+  await valentina.click('#proposal-comment input[name="stance"][value="question"]');
   await typeInto(
     valentina,
     `#petition-${petitionId} textarea[name="content"]`,
@@ -879,8 +901,8 @@ async function journeyProposal(browser) {
   await submitNear(valentina, `#petition-${petitionId} textarea[name="content"]`);
 
   await openProposal(giulia, petitionId, 'discussion');
-  await openDetails(giulia, 'Argument map (', { scope: `#petition-${petitionId}` });
-  await shot(giulia, 'party-deliberation', 'Deliberation is stance-tagged and mapped: a constitutional-law objection as an argument node with the economist’s rebuttal under it, the restaurateur’s concern, and a fact-check request on a specific claim — the shape of the disagreement, not a flat thread.', {
+  await clickText(giulia, 'nav[aria-label="Discussion layout"] a', 'Threads');
+  await shot(giulia, 'party-deliberation', 'Threads shows a Title V objection with the economist’s rebuttal beneath it, alongside the restaurateur’s concern and a fact-check request.', {
     focus: `#petition-${petitionId}`,
   });
 

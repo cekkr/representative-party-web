@@ -21,10 +21,10 @@ export function buildTopicOptions({ anchors = [], pinned = [], preferences = [],
   return topics.slice(0, limit);
 }
 
-export function renderTopicFilterOptions(topics = [], selectedKey = '') {
+export function renderTopicFilterOptions(topics = [], selectedKey = '', keyForTopic = normalizeTopicKey) {
   return (topics || [])
     .map((topic) => {
-      const key = normalizeTopicKey(topic);
+      const key = keyForTopic(topic);
       const selected = key === selectedKey ? ' selected' : '';
       return `<option value="${escapeHtml(topic)}"${selected}>${escapeHtml(topic)}</option>`;
     })
