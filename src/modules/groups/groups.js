@@ -4,6 +4,7 @@ import { persistGroups } from '../../infra/persistence/storage.js';
 import { filterVisibleEntries, stampLocalEntry } from '../federation/replication.js';
 import { pickWinner } from './groupElections.js';
 import { getGroupPolicy } from './groupPolicy.js';
+import { findCreatorRole, recordGroupChange } from './groupHistory.js';
 import { buildTopicMatchKeys, topicMatchRank } from '../topics/topicMatch.js';
 import { getGroupDepth, listDescendantGroups } from './groupTree.js';
 
@@ -47,7 +48,7 @@ export function canModerateGroupLane(group, memberHash) {
   return role === 'admin' || role === 'laneModerator';
 }
 
-export async function setGroupMemberRole({ groupId, memberHash, role, state }) {
+export async function setGroupMemberRole({ groupId, memberHash, role, actorHash, state }) {
   const group = findGroupById(state, groupId);
   if (!group || !memberHash) return { ok: false, error: 'group_not_found' };
   if (!isValidGroupRole(role)) return { ok: false, error: 'invalid_role' };
@@ -59,18 +60,25 @@ export async function setGroupMemberRole({ groupId, memberHash, role, state }) {
   if (role !== 'admin' && admins.length === 1 && admins[0].hash === memberHash) {
     return { ok: false, error: 'last_admin', message: 'A group must keep at least one admin.' };
   }
+  const previousRole = getGroupMemberRole(group, memberHash);
+  if (previousRole === role) {
+    await persistGroups(state);
+    return { ok: true, group, role };
+  }
   group.roles = group.roles || [];
   const existing = group.roles.find((entry) => entry.hash === memberHash);
   if (existing) {
     existing.role = role;
   } else {
-    group.roles.push({ hash: memberHash, role, joinedAt: new Date().toISOString() });
+    group.roles.push({ hash: memberHash, role });
   }
+  recordGroupChange(group, { type: 'role_changed', actorHash, memberHash, previousRole, role, at: new Date().toISOString() });
   await persistGroups(state);
   return { ok: true, group, role };
 }
 
 export async function createGroup({ name, description, topics, creatorHash, parentId = null, state }) {
+  const createdAt = new Date().toISOString();
   const group = {
     id: randomUUID(),
     name,
@@ -78,9 +86,10 @@ export async function createGroup({ name, description, topics, creatorHash, pare
     parentId: parentId || null,
     topics: topics || [],
     members: creatorHash ? [creatorHash] : [],
-    roles: creatorHash ? [{ hash: creatorHash, role: 'admin', joinedAt: new Date().toISOString() }] : [],
+    roles: creatorHash ? [{ hash: creatorHash, role: 'admin', joinedAt: createdAt }] : [],
     delegates: [],
-    createdAt: new Date().toISOString(),
+    createdAt,
+    createdBy: creatorHash || null,
   };
   const stamped = stampLocalEntry(state, group);
   state.groups.unshift(stamped);
@@ -90,11 +99,16 @@ export async function createGroup({ name, description, topics, creatorHash, pare
 
 // Declared categories the group discusses. Members use these to find who to delegate for a
 // category, so they are stored as real topic labels rather than free-text tags.
-export async function setGroupTopics({ groupId, topics, state }) {
+export async function setGroupTopics({ groupId, topics, actorHash, state }) {
   const group = findGroupById(state, groupId);
   if (!group) return null;
-  group.topics = Array.isArray(topics) ? topics : [];
-  group.updatedAt = new Date().toISOString();
+  const next = Array.isArray(topics) ? topics : [];
+  const current = group.topics || [];
+  if (next.length !== current.length || next.some((topic, index) => topic !== current[index])) {
+    group.topics = next;
+    group.updatedAt = new Date().toISOString();
+    recordGroupChange(group, { type: 'categories_changed', actorHash, topics: next, at: group.updatedAt });
+  }
   await persistGroups(state);
   return group;
 }
@@ -125,31 +139,47 @@ export async function joinGroup({ groupId, person, state }) {
 export async function leaveGroup({ groupId, person, state }) {
   const group = findGroupById(state, groupId);
   if (!group || !person?.pidHash) return null;
-  const beforeMembers = group.members.length;
-  group.members = group.members.filter((m) => m !== person.pidHash);
-  const beforeRoles = (group.roles || []).length;
-  group.roles = (group.roles || []).filter((entry) => entry.hash !== person.pidHash);
-  if (beforeMembers !== group.members.length || beforeRoles !== group.roles.length) {
+  const hash = person.pidHash;
+  if (!isGroupMember(group, hash)) {
     await persistGroups(state);
+    return group;
   }
+  const role = (group.roles || []).find((entry) => entry.hash === hash);
+  const creator = findCreatorRole(group);
+  if (creator === role && role && !group.createdBy) group.createdBy = hash;
+  if (role?.joinedAt && role !== creator && group.members.includes(hash)) {
+    recordGroupChange(group, { type: 'member_joined', actorHash: hash, at: role.joinedAt });
+  }
+  group.members = group.members.filter((memberHash) => memberHash !== hash);
+  group.roles = (group.roles || []).filter((entry) => entry.hash !== hash);
+  recordGroupChange(group, { type: 'member_left', actorHash: hash, at: new Date().toISOString() });
+  await persistGroups(state);
   return group;
 }
 
-export async function setGroupDelegate({ groupId, topic, delegateHash, priority, provider, state }) {
+export async function setGroupDelegate({ groupId, topic, delegateHash, priority, provider, actorHash, state }) {
   const group = (state.groups || []).find((g) => g.id === groupId);
   if (!group) return null;
   const topicKey = (topic || 'general').toLowerCase();
   const delegates = group.delegates || [];
+  const previous = delegates.find((entry) => entry.topic === topicKey);
+  const nextPriority = Number(priority) || 0;
+  const nextProvider = provider || 'local';
+  const updatedAt = new Date().toISOString();
   const filtered = delegates.filter((entry) => entry.topic !== topicKey);
   filtered.push({
     topic: topicKey,
     delegateHash,
-    priority: Number(priority) || 0,
-    provider: provider || 'local',
-    updatedAt: new Date().toISOString(),
+    priority: nextPriority,
+    provider: nextProvider,
+    updatedAt,
     votes: (group.votes || {})[topicKey] || { policy: 'priority' },
   });
   group.delegates = filtered;
+  if (actorHash && (previous?.delegateHash !== delegateHash || previous?.priority !== nextPriority ||
+    previous?.provider !== nextProvider)) {
+    recordGroupChange(group, { type: 'delegate_changed', actorHash, topic: topic || 'general', delegateHash, priority: nextPriority, at: updatedAt });
+  }
   await persistGroups(state);
   return group;
 }

@@ -1277,11 +1277,35 @@ test('UI groups open focused views after enhanced creation and ordinary HTML mem
 
   const groupId = new URL(page.url()).searchParams.get('group');
   assert.ok(groupId);
-  await page.click('nav[aria-label="Group sections"] a[href$="view=members"]');
-  await page.waitForSelector('[data-composer-section="group-members"]');
+  await postForm(`${server.baseUrl}/groups/policy`, { groupId, laneDiscussion: 'on' }, memberSession);
+  await page.click('nav[aria-label="Group sections"] a[href$="view=activity"]');
+  await page.waitForSelector('[data-composer-section="group-activity"]');
+  const settingsFilter = 'nav[aria-label="Filter group activity"] a[href$="kind=settings"]';
+  await page.focus(settingsFilter);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(`${settingsFilter}[aria-current="page"]`);
   await page.waitForFunction(() => document.activeElement === document.querySelector('main h1'));
+  assert.match(await page.$eval('.activity-row', (row) => row.innerText), /Discussion lane → On/);
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      assert.equal(await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+        return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+      }, theme), false);
+    }
+  }
   await page.setJavaScriptEnabled(false);
   await page.reload();
+  const membershipFilter = 'nav[aria-label="Filter group activity"] a[href$="kind=membership"]';
+  await page.focus(membershipFilter);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('kind'), 'membership');
+  assert.match(await page.$eval('.activity-row', (row) => row.innerText), /created the group/);
+  await Promise.all([
+    page.waitForNavigation(),
+    page.click('nav[aria-label="Group sections"] a[href$="view=members"]'),
+  ]);
   const leaveAction = await page.$('form[action="/groups"] input[name="action"][value="leave"]');
   assert.ok(leaveAction);
   const leaveForm = await leaveAction.evaluateHandle((node) => node.closest('form'));

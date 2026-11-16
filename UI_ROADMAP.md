@@ -309,18 +309,21 @@ leading with what happened and its linked record, then the record kind and a
 semantic date. It lists elections opened and closed (with the winner and ballot
 count, never individual ballots), lane contributions and proposals with their
 discussion, voting, and closing, moves up a level, promotion requests and
-declines, and joins. A labelled filter of GET links (`?kind=lanes|decisions|membership`)
+declines, joins, departures, and role changes. A labelled filter of GET links
+(`?kind=lanes|decisions|membership|settings`)
 shows a count per family, leaves out an empty family unless it is selected, and
 a filtered empty view links back to all activity. Rows page 20 at a time.
-Overview previews the three newest rows with a View all activity link. Joins
-follow the roster gate, lane events need the group's lane gate and are
+Overview previews the three newest visible rows with a View all activity link.
+Membership history follows the roster gate and a departure keeps the member’s
+recorded join date. Managers can filter Settings changes to review policy
+values, category assignments, and manual preferred-delegate changes. New events
+are saved with their records. Earlier changes without dates are omitted. Lane
+events need the group’s lane gate and are
 attributed to the group that held the item at the time, and an item that moved
 somewhere the viewer cannot open keeps its row with the title and link withheld.
 Proposal lifecycle rows reuse the stage colours on their leading edge.
 
-**Target.** Settings and role changes in Activity once they carry a durable
-timestamp, and a leave event once membership history is kept. Keep
-contextual promotion requests in the source lane. Group lineage describes
+Contextual promotion requests stay in the source lane. Group lineage describes
 structure. Membership and authority are checked independently for each group.
 
 ### Other record pages
@@ -596,7 +599,7 @@ starting point for implementation.
 | [Forum](src/modules/forum/templates/forum.html) `/forum` | Searchable article rows and category-aware compose rail. A [focused article](src/modules/forum/templates/forum-thread.html) shows attributed replies oldest-first with evidence and a reply form. Posting returns to the same article. | Apply the collection and reply patterns to other conversation surfaces where appropriate. |
 | [Social](src/modules/social/templates/social.html) `/social/feed` | Attributed wall with permalinks, adjacent follow filters, and native compose with audience and attachment controls. A [focused update](src/modules/social/templates/social-post.html) shows its parent and replies under the source audience. | Inline recovery for ordinary forms. |
 | [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has a tinted header, chronological and threaded layouts, stance filters, note permalinks, and gated replies. Ballot leads with a voting timeline and previews a delegated hand-off. Overview shows the discussion window, and moderators get a Past their window queue. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
-| [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and joins under each source's gate with a family filter, and Overview previews it. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Settings and role changes in Activity once they carry a durable timestamp. |
+| [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Retain the directory query and page on the workspace return link. |
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
 | [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Activity respects proposal lanes. | Profile activity beyond proposals as those records gain lane-aware links. |
 | [Governance](src/modules/governance/templates/governance.html) `/governance` | Heading with Propose action, current-rule grid, proposals with Current rule and Proposed values, attributed decisions with Before and After values, and propose rail with an outcome notice and the shared alert summary. | A focused change record once members ratify changes. |
@@ -649,7 +652,7 @@ keys have historical names, while their labels identify the content.
 | Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox`, `pressure-map`, `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
-| Groups | Browse `groups-list` (search, results, and pager), `groups-categories`, `groups-create`. Workspace `group-overview` (includes the Recent activity preview), `group-members`, `group-decisions`, `group-activity`, `group-settings`. All use the `groups` page key. Lineage, identity, membership, and section links stay outside optional panels. |
+| Groups | Browse `groups-list` (search, results, and pager), `groups-categories`, `groups-create`. Workspace `group-overview` (includes the Recent activity preview), `group-members`, `group-decisions`, `group-activity` (includes the manager-only Settings changes filter), `group-settings`. All use the `groups` page key. Lineage, identity, membership, and section links stay outside optional panels. |
 | Governance | `governance-overview` (current rules), `governance-proposals` (open changes and decisions), `governance-propose`. The heading and section links stay visible. |
 | Notifications | `notifications-inbox`, `notifications-preferences` (controller-rendered) |
 | Profile | `profile-interface` (Public handle), `profile-summary` (Provider-local fields), `profile-fields` (Interface defaults). The record header, section links, and Session rail stay outside optional panels. |
@@ -906,7 +909,12 @@ leaving from Activity returns there. The Scenario A seed now gives Public
 Healthcare Circle a members-only lane note and a closed ranked election. A
 seeded pass read Activity as @giulia.ferrero in dark at 800 × 600, and Overview
 and an enhanced Decisions filter at 375 px in light with no horizontal overflow;
-focus moved to the heading and the URL kept the filter.
+focus moved to the heading and the URL kept the filter. A restart test with a
+temporary KV store covers role and settings history, a departure with its
+original join, repeat saves, and roster and Settings access. Scenario A drives
+Luca’s departure and checks the branch role and policy events as Irene. The
+browser suite operates the filters by keyboard with and without JavaScript
+and checks light and dark reflow at desktop, tablet, and phone widths.
 [Group activity regression](tests/group-activity.test.js)
 
 ### Proposal collection and thread verification

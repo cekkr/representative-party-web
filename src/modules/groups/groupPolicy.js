@@ -1,5 +1,6 @@
 import { persistGroupPolicies } from '../../infra/persistence/storage.js';
 import { stampLocalEntry } from '../federation/replication.js';
+import { recordGroupChange } from './groupHistory.js';
 
 export function getGroupPolicy(state, groupId) {
   const found = (state.groupPolicies || []).find((p) => p.groupId === groupId);
@@ -16,6 +17,7 @@ export function getGroupPolicy(state, groupId) {
   // lane is readable by non-members; "members" is what makes a lane genuinely internal.
   return {
     ...base,
+    categoryWeighted: Boolean(base.categoryWeighted),
     lanes: normalizeLanes(base.lanes),
     lanesVisibility: base.lanesVisibility === 'public' ? 'public' : 'members',
     // Opt-in, parent-side: when set, this group also considers the closed elections of its
@@ -39,17 +41,29 @@ export function isGroupLaneEnabled(state, groupId, lane) {
   return Boolean(policy.lanes?.[lane]);
 }
 
-export async function setGroupPolicy(state, policy) {
+export async function setGroupPolicy(state, policy, actorHash) {
   const list = state.groupPolicies || [];
   const filtered = list.filter((p) => p.groupId !== policy.groupId);
-  filtered.push(
-    stampLocalEntry(state, {
-      ...policy,
-      lanes: normalizeLanes(policy.lanes),
-      lanesVisibility: policy.lanesVisibility === 'public' ? 'public' : 'members',
-      adoptBranchElections: Boolean(policy.adoptBranchElections),
-    }),
-  );
+  const previous = getGroupPolicy(state, policy.groupId);
+  const next = {
+    ...policy,
+    categoryWeighted: Boolean(policy.categoryWeighted),
+    lanes: normalizeLanes(policy.lanes),
+    lanesVisibility: policy.lanesVisibility === 'public' ? 'public' : 'members',
+    adoptBranchElections: Boolean(policy.adoptBranchElections),
+    history: previous.history || [],
+  };
+  const fields = [
+    [previous, next, ['electionMode', 'conflictRule', 'categoryWeighted', 'lanesVisibility', 'adoptBranchElections']],
+    [previous.lanes, next.lanes, ['discussion', 'petitions']],
+  ];
+  const changes = fields.flatMap(([from, to, keys]) => keys
+    .filter((key) => from[key] !== to[key])
+    .map((key) => ({ key, before: from[key], after: to[key] })));
+  if (changes.length) {
+    recordGroupChange(next, { type: 'policy_changed', actorHash, changes, at: new Date().toISOString() });
+  }
+  filtered.push(stampLocalEntry(state, next));
   state.groupPolicies = filtered;
   await persistGroupPolicies(state);
 }

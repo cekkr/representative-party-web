@@ -752,8 +752,9 @@ inform; they never bind (`AGENTS.md`: "Recommendations are advisory").
 → he joined to argue the employer's case and found the group too
 sector-specific. Leaving is unceremonious and total: the card flips back to
 Join, his ballot history stays (cast votes are facts), and no recommendation
-reaches him again. Exit must be as cheap as entry or groups become parties
-inside the party.
+reaches him again. Luca sees the Join action after leaving. Irene checks that
+Activity keeps his original join and shows his departure. The roster history
+follows the roster’s current read policy.
 
 ## A.8 Act 6 — Liquid delegation, and being able to read it
 

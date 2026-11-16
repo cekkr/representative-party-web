@@ -3,6 +3,8 @@ import { filterVisibleEntries } from '../federation/replication.js';
 import { findDiscussionRecord, isDiscussionPost } from '../discussion/discussionLinks.js';
 import { canReadProposal } from '../petitions/proposalLinks.js';
 import { listElections, pickWinner } from './groupElections.js';
+import { findCreatorRole } from './groupHistory.js';
+import { getGroupPolicy } from './groupPolicy.js';
 import { canReadGroupLane } from './groupScope.js';
 
 // A group's activity history: what happened in the group, newest first.
@@ -13,14 +15,17 @@ import { canReadGroupLane } from './groupScope.js';
 // would silently drop old history. Each family keeps the gate of the view it comes
 // from:
 //
-// - membership follows the roster: only members and managers see who joined;
+// - membership follows the roster, and settings follow management access;
 // - decisions follow the Decisions view, which anyone may read; individual
 //   ballots never appear, only that an election opened or closed and who won;
 // - lane events require reading this group's lane, and a record that has since
 //   moved somewhere the viewer cannot open keeps its event but withholds its title
 //   and link, the same rule the inbox uses.
 
-export const GROUP_ACTIVITY_FAMILIES = ['lanes', 'decisions', 'membership'];
+export const GROUP_ACTIVITY_FAMILIES = ['lanes', 'decisions', 'membership', 'settings'];
+
+const MEMBERSHIP_CHANGES = new Set(['member_joined', 'member_left', 'role_changed']);
+const SETTINGS_CHANGES = new Set(['categories_changed', 'delegate_changed', 'policy_changed']);
 
 export function readGroupActivityFamily(params) {
   const value = String(params?.get?.('kind') || '').trim().toLowerCase();
@@ -56,15 +61,6 @@ function touchesGroup(entry, groupId) {
   return (entry?.promotions || []).some((step) => step.fromGroupId === groupId || step.toGroupId === groupId);
 }
 
-function findCreatorRole(group) {
-  const created = Date.parse(group.createdAt || '');
-  if (Number.isNaN(created)) return null;
-  // createGroup writes the creator's admin role in the same call, so its join time
-  // sits within a moment of the group's own.
-  return (group.roles || []).find((entry) => entry.role === 'admin' && validTime(entry.joinedAt) &&
-    Math.abs(Date.parse(entry.joinedAt) - created) < 2000) || null;
-}
-
 function laneEvents(entry, group, record, { createdType, extra = [] }) {
   const events = [];
   const push = (event) => {
@@ -94,7 +90,7 @@ function laneEvents(entry, group, record, { createdType, extra = [] }) {
   return events;
 }
 
-export function listGroupActivity(state, person, group, { canSeeRoster = false } = {}) {
+export function listGroupActivity(state, person, group, { canSeeRoster = false, manage = false } = {}) {
   if (!group) return [];
   const events = [];
 
@@ -104,7 +100,7 @@ export function listGroupActivity(state, person, group, { canSeeRoster = false }
       family: 'membership',
       type: 'group_created',
       at: group.createdAt,
-      actorHash: canSeeRoster ? actorOf(creator?.hash) : null,
+      actorHash: canSeeRoster ? actorOf(group.createdBy || creator?.hash) : null,
     });
   }
   if (canSeeRoster) {
@@ -112,6 +108,18 @@ export function listGroupActivity(state, person, group, { canSeeRoster = false }
     for (const entry of group.roles || []) {
       if (entry === creator || !members.has(entry.hash) || !validTime(entry.joinedAt)) continue;
       events.push({ family: 'membership', type: 'member_joined', at: entry.joinedAt, actorHash: entry.hash });
+    }
+  }
+  const changes = (group.history || []).slice().reverse();
+  for (const event of changes) {
+    if (!validTime(event.at)) continue;
+    if (canSeeRoster && MEMBERSHIP_CHANGES.has(event.type)) events.push({ ...event, family: 'membership' });
+    if (manage && SETTINGS_CHANGES.has(event.type)) events.push({ ...event, family: 'settings' });
+  }
+  if (manage) {
+    const policy = getGroupPolicy(state, group.id);
+    for (const event of (policy.history || []).slice().reverse()) {
+      if (event.type === 'policy_changed' && validTime(event.at)) events.push({ ...event, family: 'settings' });
     }
   }
 

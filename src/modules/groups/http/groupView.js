@@ -99,8 +99,7 @@ export function groupWorkspaceData(group, person, state, { view, manage, groups,
       <button type="submit" class="${role ? 'ghost' : 'cta'}">${role ? 'Leave group' : 'Join group'}</button>
     </form>` : '';
 
-  // The roster gate: members and managers see who joined, as on Members.
-  const listActivity = () => listGroupActivity(state, person, group, { canSeeRoster: Boolean(role || manage) });
+  const listActivity = () => listGroupActivity(state, person, group, { canSeeRoster: Boolean(role || manage), manage });
   const content = {
     overview: () => renderGroupOverview(group, {
       children: listChildGroups(state, group.id).filter(({ id }) => visibleIds.has(id)),
@@ -108,7 +107,7 @@ export function groupWorkspaceData(group, person, state, { view, manage, groups,
       privateLanes: lanes.length && !canReadLanes,
       recent: renderRecentActivity(group, state, listActivity()),
     }),
-    activity: () => renderActivity(group, state, listActivity(), activity),
+    activity: () => renderActivity(group, state, listActivity(), { ...activity, manage }),
     members: () => renderRolePanel(group, state, { role, manage }),
     decisions: () => renderDecisions(group, person, state, manage),
     settings: () => renderSettings(group, policy),
@@ -157,7 +156,27 @@ const ACTIVITY_FILTERS = [
   ['lanes', 'Lanes'],
   ['decisions', 'Decisions'],
   ['membership', 'Membership'],
+  ['settings', 'Settings changes'],
 ];
+
+const POLICY_FIELD_LABELS = {
+  electionMode: 'Recommendation mode',
+  conflictRule: 'Conflict rule',
+  categoryWeighted: 'Category weighting',
+  lanesVisibility: 'Lane visibility',
+  adoptBranchElections: 'Branch election adoption',
+  discussion: 'Discussion lane',
+  petitions: 'Proposal lane',
+};
+
+const POLICY_VALUE_LABELS = {
+  priority: 'Priority',
+  vote: 'Vote',
+  highest_priority: 'Highest priority',
+  prompt_user: 'Prompt member',
+  public: 'Public',
+  members: 'Members only',
+};
 
 const ACTIVITY_KIND_LABELS = {
   discussion: 'Discussion',
@@ -217,6 +236,29 @@ function describeActivity(event, group, state) {
   switch (event.type) {
     case 'group_created': return actor ? `${actor} created the group` : 'The group was created';
     case 'member_joined': return `${actor} joined the group`;
+    case 'member_left': return `${actor} left the group`;
+    case 'role_changed': {
+      const member = renderActorLabel(state, event.memberHash, { showHash: false });
+      const change = `${member}’s role from ${formatRoleLabel(event.previousRole)} to ${formatRoleLabel(event.role)}`;
+      return actor ? `${actor} changed ${change}` : `Changed ${change}`;
+    }
+    case 'policy_changed': {
+      const fields = (event.changes || []).filter(({ key }) => Object.hasOwn(POLICY_FIELD_LABELS, key));
+      const summary = fields.map(({ key, after }) => {
+        const value = typeof after === 'boolean' ? (after ? 'On' : 'Off')
+          : (Object.hasOwn(POLICY_VALUE_LABELS, after) ? POLICY_VALUE_LABELS[after] : String(after || 'Unset'));
+        return `${POLICY_FIELD_LABELS[key]} → ${value}`;
+      }).join(' · ');
+      return `${actor ? actor + ' updated' : 'Updated'} group policy${summary ? ' · ' + escapeHtml(summary) : ''}`;
+    }
+    case 'categories_changed': {
+      const categories = event.topics?.length ? escapeHtml(event.topics.join(', ')) : 'none';
+      return `${actor ? actor + ' set' : 'Set'} group categories to ${categories}`;
+    }
+    case 'delegate_changed': {
+      const delegate = renderActorLabel(state, event.delegateHash, { showHash: false });
+      return `${actor ? actor + ' set' : 'Set'} ${delegate} as preferred delegate for ${escapeHtml(event.topic)} · Priority ${event.priority}`;
+    }
     case 'election_opened': return `An election opened for ${link}`;
     case 'election_closed': {
       const ballots = `${event.ballots} ${event.ballots === 1 ? 'ballot' : 'ballots'}`;
@@ -239,6 +281,7 @@ function describeActivity(event, group, state) {
 
 function activityKindLabel(event) {
   if (event.record) return ACTIVITY_KIND_LABELS[event.record.kind] || 'Group';
+  if (event.family === 'settings') return 'Settings';
   return 'Membership';
 }
 
@@ -269,9 +312,9 @@ function renderRecentActivity(group, state, events) {
     </div>`;
 }
 
-function renderActivity(group, state, events, { kind = '', page = 1 } = {}) {
+function renderActivity(group, state, events, { kind = '', page = 1, manage = false } = {}) {
   const counts = countGroupActivity(events);
-  const selected = kind;
+  const selected = kind === 'settings' && !manage ? '' : kind;
   const filtered = selected ? events.filter((event) => event.family === selected) : events;
   const pageInfo = paginate(filtered, { page, pageSize: GROUP_ACTIVITY_PAGE_SIZE });
   // A family with nothing in it is not offered, but a selected one always stays

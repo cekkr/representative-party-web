@@ -1130,6 +1130,16 @@ async function journeyElection(browser) {
   await shot(irene, 'party-election', 'A ranked delegate election, won on transfers: the first-preference leader (the economist, most delegated weight in the party) loses to the frontline nurse once eliminated ballots transfer — won on transfers after 2 rounds.', {
     focus: '[data-composer-section="group-decisions"]',
   });
+
+  // A5.8 — Luca leaves from Activity and Irene can still see both membership events.
+  const luca = await member(browser, 'luca.esposito');
+  const membershipUrl = `/groups?group=${groupId}&view=activity&kind=membership`;
+  await visit(luca, membershipUrl);
+  await clickText(luca, 'button', 'Leave group');
+  await expectText(luca, 'Join group', 'leaving restores the Join action');
+  await visit(irene, membershipUrl);
+  await expectText(irene, '@luca.esposito left the group', 'Activity records Luca’s departure');
+  await expectText(irene, '@luca.esposito joined the group', 'Activity keeps Luca’s original join');
 }
 
 /** Reads the group id from its directory link. */
@@ -1327,6 +1337,10 @@ async function journeyGroupLane(browser, ids) {
 
   await expectText(irene, 'Members and roles', 'the role change returns to Members');
   await shot(irene, 'party-group-members', 'The branch has a separate roster and role controls for its administrators.');
+  await clickText(irene, 'nav[aria-label="Group sections"] a', 'Activity');
+  await expectText(irene, 'role from Member to Lane moderator', 'Activity shows who assigned lane moderation');
+  await expectText(irene, 'Discussion lane → On', 'the manager sees the changed lane setting');
+  await shot(irene, 'party-group-activity', 'Activity shows the lane-moderator appointment, the branch membership, and the policy change visible to its manager.');
 
   // A working note that belongs to the branch, not yet to the party.
   const nadia = await member(browser, 'nadia.hamdi');

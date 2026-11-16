@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 import { createVerifiedSession } from './helpers/auth.js';
 import { fetchText, postForm } from './helpers/http.js';
@@ -43,7 +46,7 @@ test('activity attributes each lane event to the group that held the item at the
   assert.equal(events.at(-1).actorHash, 'irene', 'the creator is named, not listed as a join');
   // The parent lane is members-only and Sofia is not in it, so its title is withheld.
   assert.equal(events[0].record.readable, false);
-  assert.deepEqual(countGroupActivity(events), { '': 7, lanes: 5, decisions: 0, membership: 2 });
+  assert.deepEqual(countGroupActivity(events), { '': 7, lanes: 5, decisions: 0, membership: 2, settings: 0 });
   assert.equal(readGroupActivityFamily(new URLSearchParams('kind=Decisions')), 'decisions');
   assert.equal(readGroupActivityFamily(new URLSearchParams('kind=ballots')), '');
 });
@@ -149,4 +152,66 @@ test('group Activity lists elections, lane work, and moves under the source gate
   // Leaving from Activity returns to Activity.
   const left = await write('/groups', { groupId: branchId, action: 'leave', returnView: 'activity' }, sofia);
   assert.equal(left.url, activityUrl);
+});
+
+test('group Activity keeps membership and settings changes across restart under their own gates', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'group-history-'));
+  const port = await getAvailablePort();
+  const options = { port, dataAdapter: 'kv', kvFile: path.join(dir, 'store.json'), extraEnv: { ENFORCE_CIRCLE: 'true' } };
+  let server = await startServer(options);
+  t.after(async () => {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const { baseUrl } = server;
+  const irene = await createVerifiedSession(baseUrl, { pidHash: 'irene-fabbri' });
+  const sofia = await createVerifiedSession(baseUrl, { pidHash: 'sofia-bianchi' });
+  const luca = await createVerifiedSession(baseUrl, { pidHash: 'luca-esposito' });
+  for (const [actor, handle] of [[irene, 'irene.fabbri'], [sofia, 'sofia.bianchi'], [luca, 'luca.esposito']]) {
+    await postForm(`${baseUrl}/profile`, { intent: 'handle', handle }, actor);
+  }
+  const created = await postForm(`${baseUrl}/groups`, { name: 'Public Healthcare Circle', topics: 'Healthcare' }, irene);
+  const groupId = new URL(created.url).searchParams.get('group');
+  assert.ok(groupId);
+  const write = (route, fields, actor = irene) => postForm(`${baseUrl}${route}`, { groupId, ...fields }, actor);
+  const activity = `${baseUrl}/groups?group=${groupId}&view=activity`;
+  const read = async (actor, kind) => (await fetchText(`${activity}&kind=${kind}`, {
+    headers: { Cookie: actor.cookie, 'X-Requested-With': 'partial' },
+  })).text;
+
+  await write('/groups', { action: 'join' }, sofia);
+  await write('/groups', { action: 'join' }, luca);
+  const role = { memberHash: '@sofia.bianchi', role: 'laneModerator' };
+  const policy = { electionMode: 'vote', conflictRule: 'prompt_user', laneDiscussion: 'on' };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal((await write('/groups/roles', role)).status, 200);
+    assert.equal((await write('/groups/policy', policy)).status, 200);
+    await write('/groups/topics', { topics: 'Healthcare / Waiting lists' });
+    await write('/groups/delegate', { topic: 'Healthcare / Waiting lists', delegateHash: '@sofia.bianchi', priority: '3' });
+    await write('/groups', { action: 'leave' }, luca);
+  }
+  assert.equal((await write('/groups/roles', { memberHash: '@irene.fabbri', role: 'member' })).status, 400);
+  assert.equal((await write('/groups/policy', { electionMode: 'priority' }, sofia)).status, 401);
+
+  await server.stop();
+  server = await startServer(options);
+
+  const manager = await read(irene, 'settings');
+  assert.equal(rows(manager).length, 3, 'repeated saves do not duplicate actual changes');
+  assert.match(manager, /Settings changes <span class="filter-links__count">3/);
+  assert.match(manager, /updated group policy · Recommendation mode → Vote · Conflict rule → Prompt member · Discussion lane → On/);
+  assert.match(manager, /set group categories to Healthcare \/ Waiting lists/);
+  assert.match(manager, /preferred delegate for Healthcare \/ Waiting lists · Priority 3/);
+  assert.ok(rows(manager).every((row) => row.includes('<time datetime=')));
+
+  const member = await read(sofia, 'membership');
+  const membership = rows(member);
+  assert.equal(membership.length, 5);
+  assert.match(membership[0], /luca\.esposito.* left the group/);
+  assert.ok(membership.some((row) => /luca\.esposito.* joined the group/.test(row)), 'a departure keeps the original join');
+  assert.ok(membership.some((row) => /irene\.fabbri.* changed .*sofia\.bianchi.* role from Member to Lane moderator/.test(row)));
+  assert.doesNotMatch(await read(sofia, 'settings'), /kind=settings|updated group policy|set group categories/);
+  const departed = await read(luca, 'membership');
+  assert.doesNotMatch(panel(departed), /luca\.esposito|sofia\.bianchi|irene\.fabbri/);
+  assert.match(departed, /The group was created/);
 });

@@ -370,7 +370,9 @@ export async function setGroupDelegateRoute({ req, res, state }) {
   const topic = sanitizeText(body.topic || 'general', 64);
   const delegateHash = resolveActorHash(state, sanitizeText(body.delegateHash || '', 80));
   const priority = Number(body.priority || 0);
-  const saved = await setGroupDelegate({ groupId, topic, delegateHash, priority, provider: sanitizeText(body.provider || 'local', 64), state });
+  const saved = await setGroupDelegate({
+    groupId, topic, delegateHash, priority, provider: sanitizeText(body.provider || 'local', 64), actorHash: person.pidHash, state,
+  });
   await createNotification(state, {
     type: 'group_delegate',
     recipientHash: person?.pidHash || 'broadcast',
@@ -408,7 +410,7 @@ export async function setGroupMemberRoleRoute({ req, res, state }) {
   }
   const memberHash = resolveActorHash(state, sanitizeText(body.memberHash || '', 80));
   const role = sanitizeText(body.role || 'member', 24);
-  const result = await setGroupMemberRole({ groupId, memberHash, role, state });
+  const result = await setGroupMemberRole({ groupId, memberHash, role, actorHash: person.pidHash, state });
   if (!result.ok) {
     return deny(result.error === 'group_not_found' ? 404 : 400, {
       error: result.error,
@@ -452,7 +454,7 @@ export async function setGroupTopicsRoute({ req, res, state }) {
   for (const label of topics) {
     await ensureTopicPath(state, label, { source: 'group' });
   }
-  await setGroupTopics({ groupId, topics, state });
+  await setGroupTopics({ groupId, topics, actorHash: person.pidHash, state });
   await logTransaction(state, {
     type: 'group_topics_set',
     actorHash: person?.pidHash || 'anonymous',
@@ -497,7 +499,7 @@ export async function updateGroupPolicyRoute({ req, res, state }) {
     lanes,
     lanesVisibility,
     adoptBranchElections,
-  });
+  }, person.pidHash);
   await logTransaction(state, {
     type: 'group_policy_set',
     actorHash: person?.pidHash || 'anonymous',
