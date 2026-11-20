@@ -1751,10 +1751,11 @@ test('organization case details stay ahead of the queue and fit a phone viewport
   assert.ok(layout.caseTop < layout.queueTop, 'the case precedes its queue');
 });
 
-test('Discussion search opens evidence and returns to the same filters with or without JavaScript', { timeout: 60000 }, async (t) => {
+test('Discussion search and replies retain their context with or without JavaScript', { timeout: 60000 }, async (t) => {
   const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
   t.after(stop);
   const session = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  const respondent = await createVerifiedSession(baseUrl, { pidHash: 'sofia-bianchi' });
   const evidence = 'https://example.rcn.it/waiting-lists/survey-method';
   assert.equal((await postForm(`${baseUrl}/discussion`, {
     topic: 'Healthcare / Waiting lists',
@@ -1769,32 +1770,82 @@ test('Discussion search opens evidence and returns to the same filters with or w
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await setSessionCookie(page, baseUrl, respondent.sessionId);
   await page.setViewport({ width: 320, height: 700 });
   const filters = '#discussion-filters';
   const result = '#discussion-feed .contribution-link';
   const query = 'survey-method';
   for (const enhanced of [true, false]) {
+    const navigate = (action) => Promise.all([enhanced ? null : page.waitForNavigation(), action()]);
     await page.setJavaScriptEnabled(enhanced);
     await page.goto(`${baseUrl}/discussion`);
     await page.focus(`${filters} summary`);
     await page.keyboard.press('Enter');
     await page.type(`${filters} input[type="search"]`, query);
     await page.select(`${filters} select[name="topic"]`, 'Healthcare');
-    await page.click(`${filters} button[type="submit"]`);
+    await navigate(() => page.click(`${filters} button[type="submit"]`));
     await page.waitForFunction((q) => new URL(location.href).searchParams.get('q') === q, {}, query);
     assert.equal((await page.$$(result)).length, 1);
     await page.focus(result);
-    await page.keyboard.press('Enter');
+    await navigate(() => page.keyboard.press('Enter'));
     // The collection card already carries the evidence link, so wait for the
     // destination heading before asserting: the enhanced swap may still be in flight.
     await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Healthcare / Waiting lists');
     await page.waitForSelector(`main .topic-card a[href="${evidence}"]`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     if (enhanced) assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
-    await page.goBack();
+    const reply = enhanced ? 'Compare the median across priority classes.' : 'Show the distribution alongside the median.';
+    await page.focus('a[href="#discussion-reply"]');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.id === 'discussion-reply');
+    await page.type('#discussion-reply textarea[name="content"]', reply);
+    await page.focus('#discussion-reply button[type="submit"]');
+    await navigate(() => page.keyboard.press('Enter'));
+    await page.waitForFunction((text) => document.querySelector('#discussion-replies ol')?.textContent.includes(text), {}, reply);
+    assert.equal(new URL(page.url()).hash, '#discussion-replies');
+    if (enhanced) assert.equal(await page.evaluate(() => document.activeElement.id), 'discussion-replies');
+    await page.focus('main .forum-reading > a');
+    await navigate(() => page.keyboard.press('Enter'));
     await page.waitForSelector(result);
     assert.equal(await page.$eval(`${filters} input[type="search"]`, (input) => input.value), query);
     assert.equal(await page.$eval(`${filters} select[name="topic"]`, (select) => select.value), 'Healthcare');
+  }
+
+  await page.setJavaScriptEnabled(true);
+  await setSessionCookie(page, baseUrl, session.sessionId);
+  await page.goto(`${baseUrl}/notifications`);
+  const replyLink = '.notification-row a[href*="#discussion-reply-"]';
+  assert.equal((await page.$$(replyLink)).length, 2);
+  await page.focus(replyLink);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id.startsWith('discussion-reply-'));
+  assert.match(await page.$eval(':focus .reply-card__text', (note) => note.textContent), /Show the distribution/);
+
+  const conversation = page.url();
+  const activityUrl = `${baseUrl}/delegates/${respondent.pidHash}?view=activity`;
+  await page.setJavaScriptEnabled(false);
+  await page.goto(activityUrl);
+  const activityReply = '[data-composer-section="delegate-profile-discussion"] li:first-child a';
+  assert.equal(await page.$eval(activityReply, (link) => link.href), conversation);
+  await page.focus(activityReply);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(page.url(), conversation);
+
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  for (const url of [conversation, activityUrl]) {
+    await page.goto(url);
+    for (const theme of ['light', 'dark']) {
+      for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+        await page.setViewport({ width, height });
+        const fits = await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+          document.body.dataset.uiTextScale = 'large';
+          const root = document.documentElement;
+          return root.scrollWidth <= root.clientWidth;
+        }, theme);
+        assert.ok(fits, `${new URL(url).pathname} fits at ${width}px in ${theme} theme`);
+      }
+    }
   }
 });
 

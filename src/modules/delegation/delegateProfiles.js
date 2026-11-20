@@ -4,6 +4,7 @@ import { findSessionByHash, isIdentityBanned } from '../identity/sessions.js';
 import { listGroups } from '../groups/groups.js';
 import { pickWinner } from '../groups/groupElections.js';
 import { isModuleEnabled } from '../circle/modules.js';
+import { isDiscussionPost, isDiscussionReplyTo } from '../discussion/discussionLinks.js';
 
 const PUBLIC_BIO_KEYS = ['publicbio', 'public_bio', 'delegatebio', 'delegate_bio'];
 
@@ -57,9 +58,8 @@ export function listPeopleDirectory(state, { query = '' } = {}) {
   return people;
 }
 
-// `canReadPetition` lets a viewer-facing caller drop proposals the viewer cannot open
-// (members-only group lanes) from both the counts and the recent list.
-export function buildDelegateProfile(state, delegateHash, { canReadPetition = null } = {}) {
+// Viewer-facing callers apply lane access before contributions affect counts or recency.
+export function buildDelegateProfile(state, delegateHash, { canReadPetition, canReadDiscussion } = {}) {
   const normalizedHash = sanitizeText(delegateHash || '', 120);
   const session = normalizedHash ? findSessionByHash(state, normalizedHash) : null;
   const handle = session?.handle || '';
@@ -80,7 +80,8 @@ export function buildDelegateProfile(state, delegateHash, { canReadPetition = nu
     state,
     (petition) => petition.authorHash === normalizedHash && (!canReadPetition || canReadPetition(petition)),
   );
-  const discussions = filterVisibleEntries(state.discussions || [], state, (entry) => entry.authorHash === normalizedHash);
+  const discussions = filterVisibleEntries(state.discussions || [], state,
+    (entry) => entry.authorHash === normalizedHash && (!canReadDiscussion || canReadDiscussion(entry)));
   const socialPosts = filterVisibleEntries(state.socialPosts || [], state, (post) => post.authorHash === normalizedHash);
 
   const groups = isModuleEnabled(state, 'groups') ? listGroups(state) : [];
@@ -129,6 +130,10 @@ export function buildDelegateProfile(state, delegateHash, { canReadPetition = nu
       socialPosts: socialPosts.length,
       lastActiveAt,
       recentPetitions: listRecentPetitions(petitions),
+      recentDiscussions: discussions
+        .filter((entry) => isDiscussionPost(entry) || isDiscussionReplyTo(entry, entry.discussionParentId))
+        .sort((a, b) => compareTimestamp(b.createdAt, a.createdAt))
+        .slice(0, 10),
     },
     endorsements: {
       groups: groupEndorsements,

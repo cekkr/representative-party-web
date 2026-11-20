@@ -918,6 +918,7 @@ main {
 }
 
 body:has(#discussion-compose:is([data-member-hidden="true"], [hidden])) [data-discussion-compose-link],
+body:has(#discussion-replies:is([data-member-hidden="true"], [hidden])) [data-discussion-reply-link],
 body:has(#social-compose:is([data-member-hidden="true"], [hidden])) [data-social-compose-link],
 body:has(#social-follows:is([data-member-hidden="true"], [hidden])) [data-social-follows-link] {
   display: none;
@@ -1768,6 +1769,7 @@ details.collection-filters .cta-row {
 }
 
 ul.discussion-list,
+ol.discussion-list,
 ul.wall-feed {
   list-style: none;
   margin: 0;
@@ -2344,6 +2346,11 @@ details.note pre {
 
 .reply-card__text {
   margin: 0 0 0.45rem;
+}
+
+#discussion-reply textarea::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
 }
 
 details.reply-composer {

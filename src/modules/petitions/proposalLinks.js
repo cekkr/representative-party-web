@@ -54,6 +54,10 @@ export function proposalHref(proposal, { view = '', stance = '', layout = '', re
   return url.pathname + url.search;
 }
 
+export function proposalNoteHref(proposal, noteId) {
+  return `${proposalHref(proposal, { view: 'discussion' })}#proposal-note-${encodeURIComponent(noteId)}`;
+}
+
 export function resolveProposalScope(state, person, proposal) {
   return resolveGroupScope(state, person, proposal.groupId, { lane: 'petitions' });
 }

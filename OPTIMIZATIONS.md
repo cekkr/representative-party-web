@@ -71,7 +71,10 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Omit the redundant “Updated” byline when a proposal’s latest timestamp is its creation time.
 - Old fragment-only proposal bookmarks scroll to the summary on their original collection page. The server receives no fragment, so old bookmarks outside the current collection cannot resolve directly. Prefer canonical proposal URLs in every producer.
-- Add proposal reply alerts for the parent author under the existing proposal-comment preference. Apply the stored lane and preview gates and deduplicate against a proposal-author or mention alert.
+- Page long Discussion reply lists while keeping individual reply links usable from the inbox, People activity, and older bookmarks.
+- Reuse the inbox’s indexed note lookup for Discussion thread and profile parent lookups if scans become material on large stores.
+- Handle local fragment navigation without a full document reload when the shared history listener receives `popstate`. Keep SSR links usable and preserve the fragment focus used by partial navigation.
+- Review whether delegate vote summaries and scores should filter ballots by the viewer's proposal access. Discussion activity now uses the viewer's read checks.
 - Focus the newly submitted note after an enhanced proposal POST. Replies currently return to the parent note and new contributions return to the heading.
 - Finish migrating the remaining `callout is-verbose` label/value dumps to the shared context panel (`interfaces/http/views/contextPanel.js`). `/petitions`, `/social`, the `/admin` circle-settings block, `/discussion`, and `/forum` are converted; `auth-eudi.html`'s three-line verifier callout (`hashOnlyMessage`/`policyNote`/`resumeHint`) still flattens facts and guidance into one muted list — fold it into `renderContextPanel` facts/guidance for full consistency.
 - Scenario A's social lane now seeds 10 attributed posts, 6 typed follows, and a reshare (`journeySocial` in `scripts/party-journeys.js`), so `/social/feed` is populated and screenshot as `party-social`. Still missing from A2.13: a locked photo (multipart upload) with a view-request notification — add it so the provider-local media path is exercised in the party fixture too.

@@ -3,6 +3,7 @@ import { evaluateAction } from '../../circle/policy.js';
 import { getPerson } from '../../identity/person.js';
 import { buildDelegateProfile, listPeopleDirectory } from '../../delegation/delegateProfiles.js';
 import { canReadProposal, proposalHref } from '../../petitions/proposalLinks.js';
+import { discussionHref, findDiscussionRecord } from '../../discussion/discussionLinks.js';
 import { groupElectionHref, groupHref } from '../../groups/http/groupView.js';
 import { sendHtml, sendJson } from '../../../shared/utils/http.js';
 import { escapeHtml, sanitizeText } from '../../../shared/utils/text.js';
@@ -13,7 +14,7 @@ import { readDirectoryBrowse, withDirectoryBrowse } from '../../../interfaces/ht
 import { renderProposalStage } from '../../../interfaces/http/views/petitionView.js';
 import { getActorLabels, renderActorAvatar, renderActorLabel, resolveHandleForHash, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
 import { renderModuleDisabled } from '../../../interfaces/http/views/moduleGate.js';
-import { renderPager, renderPreviewPill } from '../../../interfaces/http/views/shared.js';
+import { describeLaneScope, renderPager, renderPreviewPill, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
 import { paginate } from '../../../shared/utils/pagination.js';
 
 export const PEOPLE_PAGE_SIZE = 24;
@@ -118,10 +119,20 @@ export async function renderDelegateProfile({ req, res, state, wantsPartial, par
   const requestedView = url?.searchParams?.get('view') || 'overview';
   const view = PROFILE_VIEWS.some(([key]) => key === requestedView) ? requestedView : 'overview';
   const browse = readDirectoryBrowse(url.searchParams, 'directoryPage');
-  // Group-lane proposals stay inside their lane: a public profile only lists and
-  // counts the proposals this viewer could open.
+  const proposals = new Map(state.petitions.map((proposal) => [proposal.id, proposal]));
+  const discussionAccess = new Map();
+  const discussionRecord = (id) => {
+    if (!discussionAccess.has(id)) discussionAccess.set(id, findDiscussionRecord(state, person, id));
+    return discussionAccess.get(id);
+  };
+  const canReadPetition = (petition) => canReadProposal(state, person, petition);
   const profile = buildDelegateProfile(state, delegateHash, {
-    canReadPetition: (petition) => canReadProposal(state, person, petition),
+    canReadPetition,
+    canReadDiscussion: (entry) => {
+      if (entry.petitionId) return canReadPetition(proposals.get(entry.petitionId));
+      const parentId = entry.discussionParentId || (entry.groupId ? entry.id : '');
+      return !parentId || Boolean(discussionRecord(parentId));
+    },
   });
   const hash = profile.hash || delegateHash;
   const handle = resolveHandleForHash(state, hash);
@@ -131,7 +142,7 @@ export async function renderDelegateProfile({ req, res, state, wantsPartial, par
     overview: () => renderOverview(profile, state, delegateProfileHref(hash, 'endorsements', browse)),
     delegations: () => renderDelegationsView(profile),
     votes: () => renderVotesView(profile.votes),
-    activity: () => renderActivityView(state, profile.activity),
+    activity: () => renderActivityView(state, profile.activity, discussionRecord),
     endorsements: () => renderEndorsementsView(state, profile.endorsements),
   };
 
@@ -202,7 +213,7 @@ function renderOverview(profile, state, endorsementsHref) {
         ${stat('Delegations set', outgoing.total)}
         ${stat('Votes cast', votes.total)}
         ${stat('Proposals drafted', activity.petitions || 0)}
-        ${stat('Discussion posts', activity.discussions || 0)}
+        ${stat('Discussion contributions', activity.discussions || 0)}
         ${stat('Social posts', activity.socialPosts || 0)}
       </dl>
       ${elections.length ? `
@@ -274,7 +285,7 @@ function renderVotesView(votes = {}) {
     </section>`;
 }
 
-function renderActivityView(state, activity = {}) {
+function renderActivityView(state, activity, discussionRecord) {
   const recent = (activity.recentPetitions || [])
     .map((entry) => (state.petitions || []).find((petition) => petition.id === entry.id))
     .filter(Boolean);
@@ -291,11 +302,34 @@ function renderActivityView(state, activity = {}) {
         </li>`;
     }).join('')}</ul>`
     : '<p class="muted">No proposals drafted yet.</p>';
-  return `
+  const discussions = activity.recentDiscussions.map((entry) => {
+    const parent = discussionRecord(entry.discussionParentId || entry.id);
+    if (!parent) return '';
+    const href = discussionHref({ groupId: parent.scope.groupId, post: parent.entry.id, reply: entry.discussionParentId && entry.id });
+    const content = String(entry.content || '').replace(/\s+/g, ' ').trim();
+    const excerpt = content.length > 120 ? `${content.slice(0, 119).trimEnd()}…` : content;
+    const label = entry.discussionParentId ? 'Reply' : 'Contribution';
+    const context = [label, describeLaneScope(parent.scope), resolveTopicBreadcrumb(parent.entry, state)];
+    const date = formatTimestamp(entry.createdAt);
+    return `
+      <li>
+        <article class="discussion stack">
+          <h3><a href="${escapeHtml(href)}" data-partial>${escapeHtml(excerpt || label)}</a></h3>
+          <p class="muted small">${context.map(escapeHtml).join(' · ')}${date ? ` · <time datetime="${escapeHtml(entry.createdAt)}">${date}</time>` : ''}</p>
+        </article>
+      </li>`;
+  }).join('');
+  const proposalsPanel = `
     <section class="panel stack" data-composer-section="delegate-profile-votes" data-section-label="Recent activity">
       <h2>Recent proposals</h2>
       ${list}
     </section>`;
+  const discussionPanel = `
+    <section class="panel stack" data-composer-section="delegate-profile-discussion" data-section-label="Recent Discussion activity">
+      <h2>Recent Discussion activity</h2>
+      ${discussions ? `<ul class="discussion-list">${discussions}</ul>` : '<p class="muted">No visible Discussion posts or replies.</p>'}
+    </section>`;
+  return !recent.length && discussions ? discussionPanel + proposalsPanel : proposalsPanel + discussionPanel;
 }
 
 function renderEndorsementsView(state, endorsements = {}) {

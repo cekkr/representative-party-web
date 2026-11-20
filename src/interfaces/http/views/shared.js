@@ -1,6 +1,7 @@
 import { formatTopicBreadcrumb as formatTopicBreadcrumbFromRegistry } from '../../../modules/topics/registry.js';
 import { escapeHtml } from '../../../shared/utils/text.js';
-import { renderActorLabel } from './actorLabel.js';
+import { formatTimestamp } from '../../../shared/utils/time.js';
+import { renderActorAvatar, renderActorLabel } from './actorLabel.js';
 
 // How a record's lane reads to a member: the whole Circle, or a group's lane
 // with its visibility. Takes a resolved scope (`resolveGroupScope` with ok: true).
@@ -49,6 +50,27 @@ export function renderPreviewPill(entry) {
     return '<span class="pill warning">Preview</span>';
   }
   return '';
+}
+
+export function renderThreadReply(reply, state, { anchor = `reply-${reply.id}`, permalink = '' } = {}) {
+  const author = reply.authorHash || 'anonymous';
+  const date = formatTimestamp(reply.createdAt);
+  return `
+    <article class="reply-card" id="${escapeHtml(anchor)}" tabindex="-1">
+      ${renderActorAvatar(state, author, { size: 'sm' })}
+      <div class="reply-card__content">
+        <header class="reply-card__meta">
+          <span class="topic-author">${renderActorLabel(state, author)}</span>
+          ${date ? `<time class="topic-time muted small" datetime="${escapeHtml(new Date(reply.createdAt).toISOString())}">${date}</time>` : ''}
+          ${renderPreviewPill(reply)}
+          ${renderIssuerPill(reply, { localIssuer: state.issuer })}
+        </header>
+        <p class="reply-card__text">${escapeHtml(reply.content)}</p>
+        ${renderEvidenceLinks(reply.evidenceLinks)}
+        ${permalink ? `<a class="small" href="${escapeHtml(permalink)}" data-partial>Permalink</a>` : ''}
+      </div>
+    </article>
+  `;
 }
 
 // Render prev/next pagination controls for a list. `query` holds extra params (e.g. topic

@@ -1,12 +1,13 @@
 import { paginate, parsePage } from '../../../shared/utils/pagination.js';
 import { describeLaneScope, renderPager, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
-import { canReadProposal, proposalHref, resolveProposalScope } from '../../petitions/proposalLinks.js';
-import { discussionHref, findDiscussionRecord } from '../../discussion/discussionLinks.js';
+import { canReadProposal, proposalHref, proposalNoteHref, resolveProposalScope } from '../../petitions/proposalLinks.js';
+import { discussionHref, findDiscussionRecord, isDiscussionReplyTo } from '../../discussion/discussionLinks.js';
 import { findGroupById } from '../../groups/groups.js';
 import { groupHref } from '../../groups/http/groupView.js';
 import { formatGroupLineage } from '../../groups/groupTree.js';
 import { isModuleEnabled } from '../../circle/modules.js';
 import { findReadableSocialPost, socialPostHref } from '../../social/socialLinks.js';
+import { filterVisibleEntries } from '../../federation/replication.js';
 import { getPerson } from '../../identity/person.js';
 import { listNotificationsForPerson, markAllRead } from '../../messaging/notifications.js';
 import { resolveNotificationPreferences } from '../../messaging/outbound.js';
@@ -72,9 +73,11 @@ const NOTIFICATION_TYPE_LABELS = {
   delegation_conflict: 'Delegation conflict',
   delegation_renew: 'Delegation renewed',
   delegation_set: 'Delegation set',
+  discussion_reply: 'Reply to your contribution',
   forum_comment: 'Forum comment',
   petition_comment: 'Proposal comment',
   petition_comment_mention: 'Mention in a proposal',
+  petition_comment_reply: 'Reply to your proposal note',
   petition_created: 'Proposal created',
   petition_drafted: 'Proposal drafted',
   petition_quorum: 'Proposal reached quorum',
@@ -122,14 +125,15 @@ export function humanizeNotificationType(type = '') {
 // `context` names the record and where it lives (title, lane, topic) so a row
 // says which proposal or group it is about before the member opens it. It is
 // built only from a source that passed the gate.
-function resolveNotificationSource(event, state, person, proposals) {
+function resolveNotificationSource(event, state, person, proposals, notes) {
   if (event.petitionId) {
     const proposal = proposals.get(event.petitionId);
     if (!proposal) return { hidden: true, noun: 'proposal' };
+    if (event.noteId && notes.get(event.noteId)?.petitionId !== proposal.id) return { hidden: true, noun: 'note' };
     const view = /comment|mention/.test(event.type) ? 'discussion' : /ballot|^vote/.test(event.type) ? 'ballot' : 'overview';
     return {
-      href: proposalHref(proposal, { view }),
-      label: 'Open proposal',
+      href: event.noteId ? proposalNoteHref(proposal, event.noteId) : proposalHref(proposal, { view }),
+      label: event.noteId ? 'Open note' : 'Open proposal',
       context: [
         quoteTitle(proposal.title),
         describeLaneScope(resolveProposalScope(state, person, proposal)),
@@ -140,9 +144,10 @@ function resolveNotificationSource(event, state, person, proposals) {
   if (event.discussionId) {
     const record = findDiscussionRecord(state, person, event.discussionId);
     if (!record) return { hidden: true, noun: 'contribution' };
+    if (event.noteId && !isDiscussionReplyTo(notes.get(event.noteId), record.entry.id)) return { hidden: true, noun: 'reply' };
     return {
-      href: discussionHref({ groupId: record.scope.groupId ?? null, post: record.entry.id }),
-      label: 'Open contribution',
+      href: discussionHref({ groupId: record.scope.groupId, post: record.entry.id, reply: event.noteId }),
+      label: event.noteId ? 'Open reply' : 'Open contribution',
       context: [
         quoteTitle(excerpt(record.entry.content, 72)),
         describeLaneScope(record.scope),
@@ -215,8 +220,15 @@ function renderNotificationList(list, state, person) {
       }
     }
   }
+  const noteIds = new Set(list.map((event) => event.noteId).filter(Boolean));
+  const notes = new Map();
+  if (noteIds.size) {
+    for (const note of filterVisibleEntries(state.discussions, state, (item) => noteIds.has(item?.id))) {
+      notes.set(note.id, note);
+    }
+  }
   const rows = list.map((event) => {
-    const source = resolveNotificationSource(event, state, person, proposals);
+    const source = resolveNotificationSource(event, state, person, proposals, notes);
     const message = source.hidden ? `The ${source.noun} is unavailable from this inbox.` : event.message;
     const createdAt = formatTimestamp(event.createdAt);
     const expiresAt = formatTimestamp(event.expiresAt);
@@ -256,7 +268,7 @@ function renderPreferencesPanel(state, person) {
       <form class="stack" method="post" action="/notifications/preferences" data-enhance="notifications">
         <label class="field checkbox">
           <input type="checkbox" name="notifyProposalComments" ${checked} />
-          <span>Notify me about new comments on my proposals and @mentions</span>
+          <span>Notify me about comments on my proposals, replies to my notes, and @mentions</span>
         </label>
         <button class="ghost" type="submit">Save preferences</button>
       </form>

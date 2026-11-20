@@ -11,6 +11,7 @@ export async function createNotification(state, notification) {
     recipientHash: notification.recipientHash || 'anonymous',
     petitionId: notification.petitionId || null,
     discussionId: notification.discussionId || null,
+    noteId: notification.noteId || null,
     groupId: notification.groupId || null,
     socialPostId: notification.socialPostId || null,
     message: notification.message || '',

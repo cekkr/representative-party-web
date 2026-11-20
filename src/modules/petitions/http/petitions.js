@@ -1006,8 +1006,7 @@ export async function postPetitionComment({ req, res, state }) {
       evidenceLinks,
     },
   });
-  await notifyPetitionAuthor(state, { petition, commenter: person, petitionId, content });
-  await notifyPetitionMentions(state, { petition, commenter: person, petitionId, content });
+  await notifyProposalParticipants(state, { petition, commenter: person, note: entry, parent: resolvedArgumentParent });
   return redirectToProposal(res, petition, 'discussion', body);
 }
 
@@ -1041,48 +1040,40 @@ function getQuorumAdvanceLabel(state) {
   return stage === 'vote' ? 'vote' : 'discussion';
 }
 
-async function notifyPetitionAuthor(state, { petition, commenter, petitionId, content }) {
-  if (!petition || !petition.authorHash) return;
-  if (commenter?.pidHash && petition.authorHash === commenter.pidHash) return;
-  const authorSession = findSessionByHash(state, petition.authorHash);
-  const commenterLabel = commenter?.handle || 'someone';
-  const prefs = resolveNotificationPreferences(state, { sessionId: authorSession?.id, handle: authorSession?.handle });
-  if (!prefs.proposalComments || !authorSession || !canReadProposal(state, authorSession, petition)) return;
-  await createNotificationWithOutbound(
-    state,
-    {
-      type: 'petition_comment',
-      recipientHash: petition.authorHash,
-      petitionId,
-      message: `New comment on proposal "${petition.title}" from ${commenterLabel}.`,
-    },
-    { sessionId: authorSession?.id, handle: authorSession?.handle },
-  );
-}
-
-async function notifyPetitionMentions(state, { petition, commenter, petitionId, content }) {
-  const mentions = extractMentions(content || '');
-  if (!mentions.length) return;
+async function notifyProposalParticipants(state, { petition, commenter, note, parent }) {
+  const commenterLabel = commenter?.handle ? `@${commenter.handle}` : 'someone';
+  const types = {
+    petition_comment_reply: `${commenterLabel} replied to your note.`,
+    petition_comment_mention: `${commenterLabel} mentioned you in a note.`,
+    petition_comment: `New comment from ${commenterLabel}.`,
+  };
   const recipients = new Map();
-  for (const handle of mentions) {
-    const session = findSessionByHandle(state, handle);
-    if (!session || !canReadProposal(state, session, petition)) continue;
-    if (commenter?.pidHash && session.pidHash === commenter.pidHash) continue;
-    if (recipients.has(session.pidHash)) continue;
-    const prefs = resolveNotificationPreferences(state, { sessionId: session.id, handle: session.handle });
-    if (!prefs.proposalComments) continue;
-    recipients.set(session.pidHash, { sessionId: session.id, handle: session.handle });
+  const add = (session, type) => {
+    if (!session || session.pidHash === commenter?.pidHash || recipients.has(session.pidHash)) return;
+    recipients.set(session.pidHash, { session, type });
+  };
+  // A direct reply takes precedence over a mention or a general author alert.
+  if (parent && findVisibleEntry([parent], state)) {
+    add(findSessionByHash(state, parent.authorHash), 'petition_comment_reply');
   }
-  for (const [recipientHash, recipient] of recipients.entries()) {
+  for (const handle of extractMentions(note.content)) {
+    add(findSessionByHandle(state, handle), 'petition_comment_mention');
+  }
+  add(findSessionByHash(state, petition.authorHash), 'petition_comment');
+  for (const [recipientHash, { session, type }] of recipients) {
+    if (!canReadProposal(state, session, petition)) continue;
+    const contact = { sessionId: session.id, handle: session.handle };
+    if (!resolveNotificationPreferences(state, contact).proposalComments) continue;
     await createNotificationWithOutbound(
       state,
       {
-        type: 'petition_comment_mention',
+        type,
         recipientHash,
-        petitionId,
-        message: `Mention in proposal "${petition.title}" discussion by ${commenter?.handle || 'someone'}.`,
+        petitionId: petition.id,
+        noteId: note.id,
+        message: types[type],
       },
-      { sessionId: recipient.sessionId, handle: recipient.handle },
+      contact,
     );
   }
 }

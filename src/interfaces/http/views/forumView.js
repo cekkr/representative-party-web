@@ -3,10 +3,10 @@ import { formatTimestamp } from '../../../shared/utils/time.js';
 import { renderActorAvatar, renderActorLabel } from './actorLabel.js';
 import {
   renderEmptyState,
-  renderEvidenceLinks,
   renderIssuerPill,
   renderPager,
   renderPreviewPill,
+  renderThreadReply,
   resolveTopicBreadcrumb,
 } from './shared.js';
 import { paginate } from '../../../shared/utils/pagination.js';
@@ -96,7 +96,7 @@ export function renderForumThread(thread, comments, state, { q = '', page = 1, p
       ${renderIssuerPill(thread)}
     `,
     threadContent: escapeHtml(thread.content),
-    threadReplies: ordered.length ? renderComments(ordered, state) : renderEmptyState('No replies yet.'),
+    threadReplies: ordered.length ? ordered.map((reply) => renderThreadReply(reply, state)).join('') : renderEmptyState('No replies yet.'),
     threadReplyCount: ordered.length,
     threadReplyAction: postGate?.allowed ? '<a class="cta" href="#forum-reply">Write a reply</a>' : '',
     threadReplyFormHidden: postGate?.allowed ? '' : 'hidden',
@@ -108,25 +108,4 @@ export function renderForumThread(thread, comments, state, { q = '', page = 1, p
 function renderTimestamp(value) {
   const date = formatTimestamp(value);
   return date ? `<time class="topic-time muted small" datetime="${escapeHtml(new Date(value).toISOString())}">${date}</time>` : '';
-}
-
-function renderComments(comments, state) {
-  return comments.map((comment) => {
-    const evidenceLinks = Array.isArray(comment.evidenceLinks) ? comment.evidenceLinks : [];
-    return `
-      <article class="reply-card" id="reply-${escapeHtml(comment.id)}">
-        ${renderActorAvatar(state, comment.authorHash || 'anonymous', { size: 'sm' })}
-        <div class="reply-card__content">
-          <div class="reply-card__meta">
-            <span class="topic-author">${renderActorLabel(state, comment.authorHash || 'anonymous')}</span>
-            ${renderTimestamp(comment.createdAt)}
-            ${renderPreviewPill(comment)}
-            ${renderIssuerPill(comment)}
-          </div>
-          <p class="reply-card__text">${escapeHtml(comment.content)}</p>
-          ${renderEvidenceLinks(evidenceLinks)}
-        </div>
-      </article>
-    `;
-  }).join('\n');
 }

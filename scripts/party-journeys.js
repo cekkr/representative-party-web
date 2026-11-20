@@ -886,6 +886,12 @@ async function journeyProposal(browser) {
     );
     await submitNear(marco, '#proposal-comment textarea[name="content"]');
     await expectText(marco, 'Builds on “Regional competence”', 'the reply stays with the claim');
+    await visit(sofia, '/notifications');
+    await expectText(sofia, 'Reply to your proposal note', 'Sofia is notified about the reply to her claim');
+    await clickText(sofia, '.notification-row a[href*="#proposal-note-"]', 'Open note');
+    const note = await sofia.$eval(':focus', (element) => ({ id: element.id, text: element.textContent }));
+    if (note.id.startsWith('proposal-note-') && note.text.includes('existing national platform')) ok('the alert opens Marco’s exact reply');
+    else record('the proposal alert did not focus Marco’s reply');
   }
 
   // A3.5 — a fact-check request against a specific claim.
@@ -1384,6 +1390,16 @@ async function journeyGroupLane(browser, ids) {
   // tommaso is a plain member: he can ask, not decide.
   const tommaso = await member(browser, 'tommaso.ricci');
   await visit(tommaso, `/discussion?group=${branchId}`);
+  await clickText(tommaso, '#discussion-feed .contribution-link', TOPIC.waitingLists);
+  const replyText = 'Compare the same priority class across the three health authorities before we cite the Palermo figure.';
+  await typeInto(tommaso, '#discussion-reply textarea[name="content"]', replyText);
+  await submitNear(tommaso, '#discussion-reply textarea[name="content"]');
+  await expectText(tommaso, replyText, 'a branch member replies in the focused conversation');
+  await visit(nadia, '/notifications');
+  await expectText(nadia, 'Reply to your contribution', 'the author receives a branch reply alert');
+  await clickText(nadia, '.notification-row a[href*="#discussion-reply-"]', 'Open reply');
+  await expectText(nadia, replyText, 'the alert opens the reply in its branch conversation');
+  await visit(tommaso, `/discussion?group=${branchId}`);
   await typeInto(
     tommaso,
     'form[data-enhance="promotion-request"] input[name="note"]',
@@ -1418,12 +1434,25 @@ async function journeyGroupLane(browser, ids) {
   await visit(irene, `/discussion?group=${parentId}`);
   await expectText(irene, noteNeedle, 'the approved note now sits in the parent circle’s lane');
   await expectText(irene, 'Promoted from', 'the move is stamped on the item, not silent');
+  await clickText(irene, '#discussion-feed .contribution-link', TOPIC.waitingLists);
+  await expectText(irene, replyText, 'the reply moves with the contribution');
   await shot(
     irene,
     'party-promotion',
-    'A member asks, a lane moderator decides: the branch note is moved up to the parent circle and stamped “Promoted from …”. It is a move, not a copy — the thread keeps its id, so its replies travel with it and a decline would have carried a reason.',
-    { focus: '[data-composer-section="discussion-feed"]' },
+    'A member asks and a lane moderator approves. The parent circle receives the original contribution, its attributed reply, and the “Promoted from” trail.',
+    { focus: 'main .forum-reading' },
   );
+  await visit(irene, '/delegates?q=tommaso.ricci');
+  await clickText(irene, '.person-card h3 a', '@tommaso.ricci');
+  await clickText(irene, 'nav[aria-label="Profile sections"] a', 'Activity');
+  await expectText(irene, replyText, 'People activity includes the reply Irene can read');
+  await clickText(irene, '[data-composer-section="delegate-profile-discussion"] a', 'Compare the same priority class');
+  const destination = new URL(irene.url());
+  if (destination.searchParams.get('group') === parentId && destination.hash.startsWith('#discussion-reply-')) {
+    ok('People activity opens the reply in the parent lane');
+  } else {
+    record('People activity did not open the reply in its current lane');
+  }
 }
 
 /**

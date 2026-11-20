@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { evaluateAction } from '../circle/policy.js';
+import { isDiscussionPost } from '../discussion/discussionLinks.js';
 import { stampLocalEntry } from '../federation/replication.js';
 import { sanitizeText } from '../../shared/utils/text.js';
 
@@ -21,8 +22,7 @@ export function canWorkWithCases(state, person) {
 export function isCaseSource(entry) {
   return Boolean(
     entry?.id && entry.content && entry.authorHash && entry.authorHash !== 'anonymous' &&
-    !entry.groupId && !entry.parentId && !entry.petitionId &&
-    entry.stance !== 'article' && entry.stance !== 'comment' &&
+    !entry.groupId && isDiscussionPost(entry) &&
     (!entry.validationStatus || entry.validationStatus === 'validated')
   );
 }

@@ -6,9 +6,10 @@ import {
   renderIssuerPill,
   renderPreviewPill,
   renderPromotionRequestControls,
+  renderThreadReply,
   resolveTopicBreadcrumb,
 } from './shared.js';
-import { discussionHref } from '../../../modules/discussion/discussionLinks.js';
+import { discussionHref, discussionReplyAnchor } from '../../../modules/discussion/discussionLinks.js';
 import { describePromotionTrail } from '../../../modules/groups/promotion.js';
 
 export function renderDiscussionList(entries, state, options = {}) {
@@ -25,6 +26,7 @@ export function renderDiscussionPost(entry, state, options = {}) {
   const summary = String(entry.content || '').slice(0, 75);
   const href = discussionHref({ ...options.browse, groupId: entry.groupId, post: entry.id });
   const createdAt = formatTimestamp(entry.createdAt);
+  const replyCount = options.replyCounts?.get(entry.id) || 0;
   const evidenceLinks = Array.isArray(entry.evidenceLinks) ? entry.evidenceLinks : [];
   const evidenceBlock = renderEvidenceLinks(evidenceLinks);
   const stance = entry.stance ? `<span class="pill stance stance--${escapeHtml(String(entry.stance))}">${escapeHtml(entry.stance)}</span>` : '';
@@ -57,11 +59,44 @@ export function renderDiscussionPost(entry, state, options = {}) {
       <div class="topic-body">
         <p>${escapeHtml(entry.content)}</p>
         ${evidenceBlock}
+        ${replyCount ? `<a class="small" href="${escapeHtml(href)}#discussion-replies" data-partial>${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}</a>` : ''}
         ${caseAction ? `<a class="pill ghost" href="${escapeHtml(caseAction.href)}" data-partial>${escapeHtml(caseAction.label)}</a>` : ''}
         ${promote}
         ${promotionRequests}
       </div>
     </article>
+  `;
+}
+
+export function renderDiscussionReplies(replies, state, { actionHref, postId, groupId, canReply, replyNotice }) {
+  // The store prepends replies. Reverse first so posts sharing a timestamp still
+  // read in submission order.
+  const ordered = replies.slice().reverse().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const items = ordered.map((reply) => `<li>${renderThreadReply(reply, state, {
+    anchor: discussionReplyAnchor(reply.id),
+    permalink: discussionHref({ groupId, post: postId, reply: reply.id }),
+  })}</li>`).join('');
+  return `
+    <section class="panel stack" id="discussion-replies" aria-labelledby="discussion-replies-heading" data-composer-section="discussion-replies" data-section-label="Contribution replies" tabindex="-1">
+      <h2 id="discussion-replies-heading">Replies <span class="muted small">(${ordered.length})</span></h2>
+      ${items ? `<ol class="discussion-list">${items}</ol>` : '<p class="muted">No replies yet.</p>'}
+      ${canReply ? `
+        <form class="stack" id="discussion-reply" method="post" action="${escapeHtml(actionHref)}#discussion-replies" data-enhance="discussion" tabindex="-1" aria-labelledby="discussion-reply-heading">
+          <input type="hidden" name="intent" value="reply" />
+          <input type="hidden" name="discussionId" value="${escapeHtml(postId)}" />
+          <h3 id="discussion-reply-heading">Write a reply</h3>
+          ${groupId ? '<p class="muted small">Replies move with this conversation if it is promoted to a wider lane.</p>' : ''}
+          <label class="field">
+            <span>Reply</span>
+            <textarea name="content" rows="3" maxlength="800" required></textarea>
+          </label>
+          <label class="field">
+            <span>Evidence or citations (optional)</span>
+            <textarea name="evidenceLinks" rows="2" placeholder="One URL per line"></textarea>
+          </label>
+          <button class="cta" type="submit">Post reply</button>
+        </form>` : `<p class="muted">${escapeHtml(replyNotice || 'Join the group to reply in its discussion.')}</p>`}
+    </section>
   `;
 }
 

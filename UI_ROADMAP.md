@@ -105,6 +105,12 @@ and returning to the collection. [Home partials](src/modules/home/templates/part
 [Discussion partials](src/modules/discussion/templates/partials) ·
 [Forum templates](src/modules/forum/templates)
 
+Focused Discussion contributions show replies oldest-first, with their own
+permalinks, attribution, and evidence. The form follows the replies and returns
+to the same record with the browse context intact. The group reply form explains
+how replies travel if the conversation is promoted. Results show a reply count
+for each visible contribution with replies.
+
 **Target.** Follow Citizen OS's collection pattern. Home begins with a short
 workspace header, then small named collections with a few real entries and a
 link to the full destination. Use Conversation first and enabled group or civic
@@ -341,9 +347,10 @@ Delegate to the member, or Edit your profile for your own record. Delegate
 pre-fills the existing form at `/delegation#delegation-set`, which still
 resolves and gates the target on POST. Overview, Delegations, Votes, Activity,
 and Endorsements are GET views with `aria-current`. Back to results restores
-the original link’s search and directory page. Activity lists only
-proposals the viewer could open, linked to their record. Counts use the same
-lane check. Overview previews the three latest closed group elections for
+the original link’s search and directory page. Activity links to recent proposals,
+Discussion contributions, and replies the viewer can open. Discussion entries
+show a short excerpt, their current lane and topic, and their date. Discussion
+counts and recency use the same read checks. Overview previews the three latest closed group elections for
 the candidate beside delegation counts. Endorsements lists every visible
 result with its group, topic, outcome, and known close date. A loss names the
 winner and links to the group’s result. Elections without a winner have their
@@ -519,7 +526,12 @@ explicit unread cue, permitted proposal links, and local preferences. Mark all
 read returns to the same inbox page. Proposal activity opens the appropriate
 Discussion, Ballot, or Overview view through the same scope gate. A notification
 can remain readable after its source becomes inaccessible. Its record
-details and link are withheld. Promotion requests and decisions on a
+details and link are withheld. Discussion reply alerts and proposal comment,
+reply, and mention alerts open the exact note. The inbox resolves the title
+and lane from the current record and checks visibility of the linked note.
+Proposal comment preferences cover replies, and a direct reply takes priority
+when the same recipient would also receive a mention or a general comment alert.
+Promotion requests and decisions on a
 discussion carry the contribution id and open it through the same stored-lane
 gate as a focused read. Group creation and delegate changes open the group's
 Overview or Decisions. An unread row has an accent edge beside its Unread
@@ -531,8 +543,8 @@ lane (Whole Circle, or the group with Public or Members-only lane) and topic.
 A group names its parent branch or reads Top-level group. A Social update says
 Public update or Direct message. The name is left out when the stored message
 already quotes it. A withheld source has no scope line.
-**Target.** Store the record title apart from the message so every row can lead
-with the name.
+**Target.** Extend source-derived titles to the remaining alert producers so
+each row can lead with the record name.
 [Activity row reference](thirds/citizenos-fe/src/app/shared/components/activity/activity.component.html) ·
 [Notification controller](src/modules/notifications/http/notifications.js)
 
@@ -603,15 +615,15 @@ starting point for implementation.
 | --- | --- | --- |
 | [Core shell and topbar](src/modules/core/templates/partials) | Grouped desktop rail, native compact Menu, current location, skip target, and shared status. | Extend the page-heading and contextual action pattern as each surface is converted. |
 | [Home](src/modules/home/templates/home.html) `/` | Persistent workspace heading, scoped conversation previews first, and supporting access and operator sections. | Refine previews into named destination collections with consistent cards and direct links to their full views. |
-| [Discussion](src/modules/discussion/templates/discussion.html) `/discussion` | Scope header, searchable feed with topic-subtree filters, scoped empty states, and focused contributions with evidence and gated actions. | Add reply relationships and use contribution links in authorized activity. |
+| [Discussion](src/modules/discussion/templates/discussion.html) `/discussion` | Scope header, searchable feed with topic-subtree filters, and focused contributions with an attributed reply list, reply permalinks, scope checks, and evidence. Reply links appear in authorized People activity and the inbox. | Recover safe values in ordinary forms and page long reply lists. |
 | [Forum](src/modules/forum/templates/forum.html) `/forum` | Searchable article rows and category-aware compose rail. A [focused article](src/modules/forum/templates/forum-thread.html) shows attributed replies oldest-first with evidence and a reply form. Posting returns to the same article. | Apply the collection and reply patterns to other conversation surfaces where appropriate. |
 | [Social](src/modules/social/templates/social.html) `/social/feed` | Attributed wall with permalinks, adjacent follow filters, and native compose with audience and attachment controls. A [focused update](src/modules/social/templates/social-post.html) shows its parent and replies under the source audience. | Inline recovery for ordinary forms. |
 | [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has a tinted header, chronological and threaded layouts, stance filters, note permalinks, and gated replies. Ballot leads with a voting timeline and previews a delegated hand-off. Overview shows the discussion window, and moderators get a Past their window queue. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
 | [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Back to results keeps the search and page across sections and group writes. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Apply the Activity pattern to other records as durable, gated source links become available. |
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
-| [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity respects proposal lanes. | Profile activity beyond proposals as those records gain lane-aware links. |
+| [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity links to recent readable proposals and Discussion conversations and replies. | Extend activity to other sources once their records have scope-aware links. |
 | [Governance](src/modules/governance/templates/governance.html) `/governance` | Heading with Propose action, current-rule grid, proposals with Current rule and Proposed values, attributed decisions with Before and After values, and propose rail with an outcome notice and the shared alert summary. | A focused change record once members ratify changes. |
-| [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with a record, lane, and topic line, unread text and edge, gated proposal, contribution, group, and Social update links, Mark all read, and preferences in the rail. | Record titles stored apart from messages. |
+| [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with a record, lane, and topic line, unread text and edge, and gated record links. Discussion replies and proposal comments open the exact note with context from its readable source. Mark all read and preferences remain available. | Derive titles from the readable source for the remaining alert types. |
 | [Profile](src/modules/profile/templates/profile.html) `/profile` | Identity header with one action, section links, labelled Public handle, Provider-local fields, and Interface defaults sections with inline status and field errors, and a Session rail. | Optional provider-profile sync across devices. |
 | [Organization cases](src/modules/organization/templates/organization-cases.html) `/organization` | Cases heading, case record header, original message with evidence, acknowledgement form or ordered history, and the searchable queue in the rail. | Case history beyond acknowledgement as layer stores arrive. Retain provider-local scope. |
 | [Organization preview](src/modules/organization/templates/coordination.html) `/organization?view=preview` | Persistent preview header with backlink, Preview label, and live-queue action, then the illustrative inbox, pressure map, and operating map. | Scenario B examples in place of the generic illustrative cases. |
@@ -655,11 +667,11 @@ keys have historical names, while their labels identify the content.
 | Home | `home-overview`, `home-lane-conversation`, `home-lane-governance`, `home-lane-federation`, `home-ops`. Workspace heading sits outside these panels. |
 | Social | `social-wall`, `social-compose`, `social-controls`, `social-follows`. Focused update `social-replies`; both use the `social` page key. The header and opened update stay visible. Filters sit in the main column. |
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
-| Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key. Its heading, scope, and content stay visible outside optional panels. |
+| Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
 | Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due` (moderators only, controller-rendered). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Both use the `petitions` page key. |
 | Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox`, `pressure-map`, `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
-| People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
+| People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
 | Groups | Browse `groups-list` (search, results, and pager), `groups-categories`, `groups-create`. Workspace `group-overview` (includes the Recent activity preview), `group-members`, `group-decisions`, `group-activity` (includes the manager-only Settings changes filter), `group-settings`. All use the `groups` page key. Lineage, identity, membership, and section links stay outside optional panels. |
 | Governance | `governance-overview` (current rules), `governance-proposals` (open changes and decisions), `governance-propose`. The heading and section links stay visible. |
 | Notifications | `notifications-inbox`, `notifications-preferences` (controller-rendered) |
@@ -672,7 +684,7 @@ keys have historical names, while their labels identify the content.
 | Slice | Implementation boundary | Acceptance |
 | --- | --- | --- |
 | 1. Shell and visual foundations | Implemented the shared shell, semantic palette, responsive navigation, base panels and actions, and the Home and Discussion header pilot. | At 390 px and 800 × 600 px, find Discussion, Forum, and Notifications by keyboard with every civic module off. Jump to main and compose. Verify focus, saved settings, role/module gates, and the shared status facts in both themes. |
-| 2. Conversation and collections | Discussion and Forum have searchable collections and focused views linked from Home. Social has in-flow compose, audience, follow filters, and attributed media states. | Find the waiting-list evidence and the free-mandate article in Scenario A. Open a contribution and return to the same search. Reply in Forum and send a media-only Social update with ordinary HTML. Confirm direct attachment and reply access. |
+| 2. Conversation and collections | Discussion and Forum have searchable collections and focused views with attributed replies. Social has in-flow compose, audience, follow filters, and attributed media states. | Find the waiting-list evidence and the free-mandate article in Scenario A. Reply in Discussion and return to the same search. Reply in Forum and send a media-only Social update with ordinary HTML. Confirm direct attachment and reply access. |
 | 3. Proposal browse and workspace | Implemented the searchable, category- and stage-filtered collection and four focused views behind the same full and partial read gate, with direct replies and canonical POST destinations. | A deep link opens the ALPI proposal independently of list pagination. The exact frozen revision is discoverable from Ballot. A Reply link selects its parent in both reading layouts, a posted rebuttal appears beneath that claim in Threads, a no vote remains visible under its outcome policy, and a pending delegate can be overridden without counting it as an abstention. Test outsider read and mutation refusals against a members-only lane. |
 | 4. Groups, activity, and other records | Focused group sections and lane links, group Activity, explicit promotion destinations, proposal activity, and delegation deep links are implemented. People profiles, governance changes, and the case record use the header–sections–context pattern. People and Groups directories search and paginate. Discussion, group, and Social notifications open their records through the read gate. | A promotion request shows the exact upper-level destination and the accepted item keeps its id and history. A permitted inbox link opens the right scope. On Scenario B, an ASL case retains the attributed source and durable acknowledgement; the preview is visibly separate. |
 | 5. Admin and customization polish | Profile, wallet handoff, the organization preview, and admin use the settings-section pattern with shared inline form feedback. Next: component palette operations once variants are established on real routes. | Admin anchors and privileged controls remain reachable. Existing member-hidden panels and saved deployment layouts survive a reload, including a new route with a compatible view key. |
@@ -954,6 +966,23 @@ JavaScript off. The populated Endorsements view fits at 1440, 800, 390, and
 with JavaScript off. [Directory regression](tests/directory-paging.test.js) ·
 [Election links](tests/deliberation-filters.test.js) ·
 [Profile outcomes](tests/delegate-profiles.test.js)
+
+### Discussion replies and activity verification
+
+Scenario A follows a branch reply from Nadia’s inbox, moves the conversation,
+and opens the same reply from Tommaso’s People Activity in the parent lane.
+Sofia’s proposal alert focuses Marco’s exact reply. The HTTP regression covers
+members-only and public lanes, disabled Groups, preview sources, expired lane
+context after a move, and a restart. A second regression verifies the existing
+proposal preference and one alert per recipient. The Puppeteer suite exercises
+replying by keyboard through partial navigation and ordinary HTML and opens the
+People Activity link with JavaScript off. The reply, inbox, and People views were
+checked at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 in light and dark with
+blue accents, compact density, and enlarged text.
+[Scenario A driver](scripts/party-journeys.js) ·
+[Discussion replies](tests/discussion-replies.test.js) ·
+[Proposal alerts](tests/petition-scope.test.js) ·
+[Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes
 

@@ -5,7 +5,7 @@ import { normalizeModuleSettings } from '../../modules/circle/modules.js';
 import { normalizeProviderBlindSettings } from '../../modules/circle/ringRegistry.js';
 import { normalizeExtensionInstallations } from '../../modules/extensions/registry.js';
 
-export const LATEST_SCHEMA_VERSION = 31;
+export const LATEST_SCHEMA_VERSION = 32;
 
 const MIGRATIONS = [
   {
@@ -789,6 +789,23 @@ const MIGRATIONS = [
       };
     },
   },
+  {
+    version: 32,
+    description: 'Record Discussion reply parents and exact note destinations for inbox alerts.',
+    up(data) {
+      return {
+        ...data,
+        discussions: (Array.isArray(data.discussions) ? data.discussions : []).map((entry) => ({
+          ...entry,
+          discussionParentId: entry?.discussionParentId ?? null,
+        })),
+        notifications: (Array.isArray(data.notifications) ? data.notifications : []).map((entry) => ({
+          ...entry,
+          noteId: entry?.noteId ?? null,
+        })),
+      };
+    },
+  },
 ];
 
 export function runMigrations({ data, meta }) {
@@ -854,6 +871,7 @@ function normalizeDiscussion(entry, index) {
     createdAt: entry.createdAt || entry.timestamp || new Date().toISOString(),
     parentId: entry.parentId || null,
     petitionId: entry.petitionId || null,
+    discussionParentId: entry.discussionParentId || null,
   };
 }
 

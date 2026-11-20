@@ -21,21 +21,22 @@ test('directory pagers read Previous/Next and keep the active search', () => {
   assert.match(renderPager(paginate([1, 2, 3], { pageSize: 1 }), { baseHref: '/forum' }), /Older →/);
 });
 
-test('migrations 27 and 28 give existing notifications explicit source ids', () => {
+test('migrations give existing notifications explicit source and note ids', () => {
   const { data } = runMigrations({
     data: { notifications: [{ id: 'n1', type: 'group_created', petitionId: null }] },
     meta: { schemaVersion: 26, migrations: [] },
   });
   assert.deepEqual(data.notifications[0], {
-    id: 'n1', type: 'group_created', petitionId: null, discussionId: null, groupId: null, socialPostId: null,
+    id: 'n1', type: 'group_created', petitionId: null, discussionId: null, groupId: null, socialPostId: null, noteId: null,
   });
   // Idempotent: running the step again keeps a stored id.
   const again = runMigrations({
-    data: { notifications: [{ id: 'n2', discussionId: 'd1', groupId: 'g1' }] },
+    data: { notifications: [{ id: 'n2', discussionId: 'd1', groupId: 'g1', noteId: 'r1' }] },
     meta: { schemaVersion: 26, migrations: [] },
   });
   assert.equal(again.data.notifications[0].discussionId, 'd1');
   assert.equal(again.data.notifications[0].groupId, 'g1');
+  assert.equal(again.data.notifications[0].noteId, 'r1');
 });
 
 test('People and Groups directories paginate and search with recoverable empty states', async (t) => {

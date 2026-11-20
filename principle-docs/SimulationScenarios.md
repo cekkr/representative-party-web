@@ -632,6 +632,9 @@ read loop as three interactions by two agents.
 → the form names Regional competence. After posting, Marco returns to Threads
 and the reply sits beneath Sofia's concern with a link to her note.
 
+**A3.9/inbox** `@sofia.bianchi` — opens the reply alert in `/notifications` — **[drive]**
+→ the alert opens Marco’s exact reply on the waiting-list proposal.
+
 **A3.11** `@giulia.ferrero` — `POST /petitions/update` — **[drive]**
 `risks` and `implementationPlan` revised to answer **A3.4** (institutional-activity
 incentives funded before the cap bites) and **A3.5** (sampling method annexed).
@@ -755,6 +758,13 @@ Join, his ballot history stays (cast votes are facts), and no recommendation
 reaches him again. Luca sees the Join action after leaving. Irene checks that
 Activity keeps his original join and shows his departure. The roster history
 follows the roster’s current read policy.
+
+**A5.9** `@tommaso.ricci` replies to `@nadia.hamdi` in the Waiting Lists Workshop
+discussion — **[drive]**
+→ Nadia opens the exact reply from her inbox. Sofia approves moving the
+conversation to the Public Healthcare Circle. Irene opens Tommaso’s reply from
+his People Activity in the parent lane. Sofia's branch role alone cannot open
+the parent lane.
 
 ## A.8 Act 6 — Liquid delegation, and being able to read it
 
@@ -1376,13 +1386,14 @@ the doc keeps those as case descriptors.
 | Revisions + diffs (deliberation → text) | A3.2, A3.11 | — |
 | Signatures → quorum / below-quorum persistence | A3.3, A3.14, A3.16 | — |
 | Stance-tagged deliberation + fact-check | A3.4–A3.6 | — |
-| Threaded proposal discussion and rebuttal | A3.6 + A3.9 | — |
+| Threaded proposal discussion, rebuttal and reply alert | A3.6, A3.9, A3.9/inbox | — |
 | Notification preferences + observed read loop | A3.10/preferences, A3.10/observe, A3.10/read | — |
 | Pre-vote freeze (attributed) | A3.7 | — |
 | Signed vote envelopes + dissent in tally | A3.8 | — |
 | Groups + policy (vote vs priority modes) | A5.1–A5.3, A4.3–A4.4 | — |
 | Ranked elections decided on transfers | A5.4–A5.6 | — |
 | Group leave | A5.8 | — |
+| Group Discussion reply, alert, and move | A5.9 | — |
 | Topic-scoped delegation | A6.1–A6.2 | — |
 | Transitive chains | A6.3 | — |
 | Delegation conflict prompt (vs election winner) | A6.5 | — |
