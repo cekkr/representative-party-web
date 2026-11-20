@@ -72,6 +72,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Omit the redundant “Updated” byline when a proposal’s latest timestamp is its creation time.
 - Old fragment-only proposal bookmarks scroll to the summary on their original collection page. The server receives no fragment, so old bookmarks outside the current collection cannot resolve directly. Prefer canonical proposal URLs in every producer.
 - Page long Discussion reply lists while keeping individual reply links usable from the inbox, People activity, and older bookmarks.
+- Page long fact-check queues if moderators routinely need to reach requests beyond the eight oldest in the selected proposal lane and filters.
+- Surface a jump link to the fact-check queue in narrow layouts once the collection regularly pushes it below the initial viewport. Honor the member’s section visibility when showing the link.
 - Reuse the inbox’s indexed note lookup for Discussion thread and profile parent lookups if scans become material on large stores.
 - Handle local fragment navigation without a full document reload when the shared history listener receives `popstate`. Keep SSR links usable and preserve the fragment focus used by partial navigation.
 - Review whether delegate vote summaries and scores should filter ballots by the viewer's proposal access. Discussion activity now uses the viewer's read checks.
@@ -137,6 +139,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Store organization case extensions in module-owned collections created lazily (`commitments`, `flowEdges`, `authorityGrants`, `funds`, `sectorLinks`, `mediation`, `pressureObservations`, `impactReviews`) while keeping the source message and minimal case envelope canonical.
 - Separate protected identity/relay mappings and mediation evidence from general case storage with stricter retention, access logging, export, and deletion policies; never include them in ordinary gossip snapshots.
 - Move to incremental snapshotting for large JSON stores to reduce write amplification.
+- Serialize writes to the shared discussion snapshot on adapters that can complete overlapping saves out of order. Exercise concurrent comment posts and fact-check reviews in adapter restart tests.
 - Add a transactional case-and-audit write where supported. The case retains attribution and dates, and resubmission repairs an interrupted audit append using a stable event id.
 - Add compaction or rotation for transactions and notifications to avoid unbounded JSON growth.
 - Centralize schema/table definitions across adapters and create module-owned tables/collections (defined inside modules) lazily only when modules are enabled.

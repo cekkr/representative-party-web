@@ -907,10 +907,12 @@ async function journeyProposal(browser) {
   await submitNear(valentina, `#petition-${petitionId} textarea[name="content"]`);
 
   await openProposal(giulia, petitionId, 'discussion');
-  await clickText(giulia, 'nav[aria-label="Discussion layout"] a', 'Threads');
-  await shot(giulia, 'party-deliberation', 'Threads shows a Title V objection with the economist’s rebuttal beneath it, alongside the restaurateur’s concern and a fact-check request.', {
-    focus: `#petition-${petitionId}`,
-  });
+  await clickText(giulia, 'nav[aria-label="Filter notes by fact-check status"] a', 'Open fact checks');
+  await expectText(giulia, 'Fact check requested', 'members can find open fact-check requests in Discussion');
+  await clickText(giulia, '.comment-card__actions a', 'Reply');
+  await typeInto(giulia, '#proposal-comment textarea[name="content"]', 'The annex describes how the 14 participating authorities were selected. The survey documents their experience and does not estimate a national rate.');
+  await typeInto(giulia, '#proposal-comment textarea[name="evidenceLinks"]', EVIDENCE.method);
+  await submitNear(giulia, '#proposal-comment textarea[name="content"]');
 
   // A3.11 — the author answers the concerns in the text itself.
   await openProposal(giulia, petitionId);
@@ -925,6 +927,26 @@ async function journeyProposal(browser) {
   await openProposal(giulia, petitionId, 'history');
   await expectText(giulia, 'incentives funded before the cap bites', 'the revision note records why the text changed');
   await shot(giulia, 'party-revisions', 'Deliberation visibly changed the text: the version history runs draft → the economist’s cap revision → the author’s answer to the concerns, each revision attributed and diffable.', {
+    focus: `#petition-${petitionId}`,
+  });
+
+  // A3.5/review — Elena records a review with the evidence left readable in the thread.
+  const reviewer = await member(browser, 'elena.rossi');
+  await visit(reviewer, '/petitions?q=intramoenia');
+  await clickText(reviewer, '#petitions-fact-checks a', 'The survey covers 14 health authorities');
+  const reviewText = 'Use the survey to design the pilot. National estimates require coverage beyond the 14 participating authorities.';
+  await typeInto(reviewer, '[data-fact-check-review] textarea[name="explanation"]', reviewText);
+  await typeInto(reviewer, '[data-fact-check-review] textarea[name="evidenceLinks"]', EVIDENCE.method);
+  await submitNear(reviewer, '[data-fact-check-review] textarea[name="explanation"]');
+  await expectText(reviewer, 'Fact check reviewed', 'the moderation queue opens the request and records a review');
+  await visit(valentina, '/notifications');
+  await expectText(valentina, 'Fact-check request reviewed', 'Valentina is notified when her request is reviewed');
+  await clickText(valentina, '.notification-row:first-child a', 'Open note');
+  await expectText(valentina, reviewText, 'the requester opens the attributed review and evidence');
+
+  await openProposal(giulia, petitionId, 'discussion');
+  await clickText(giulia, 'nav[aria-label="Discussion layout"] a', 'Threads');
+  await shot(giulia, 'party-deliberation', 'Threads shows the Title V objection and rebuttal, plus the sampling question, an attributed review, and its supporting evidence.', {
     focus: `#petition-${petitionId}`,
   });
 

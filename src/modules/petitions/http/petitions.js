@@ -11,7 +11,9 @@ import { createNotification, createNotificationWithOutbound } from '../../messag
 import { persistDiscussions, persistPetitions, persistVotes } from '../../../infra/persistence/storage.js';
 import { countSignatures, getQuorumAdvanceStage, hasSigned, signPetition } from '../signatures.js';
 import { buildFreezeSnapshot } from '../lifecycle.js';
-import { canReadProposal, proposalBrowseHref, proposalHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
+import { canReadProposal, proposalBrowseHref, proposalHref, proposalNoteHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
+import { canReviewFactCheck, recordFactCheckReview } from '../factChecks.js';
+import { renderFactCheckQueue } from './factCheckView.js';
 import { resolveNotificationPreferences } from '../../messaging/outbound.js';
 import { extractMentions } from '../../social/posts.js';
 import { findSessionByHandle, findSessionByHash } from '../../identity/sessions.js';
@@ -157,6 +159,8 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
       discussionFeed: renderProposalDiscussionFeed(buildDiscussionFeedItems(comments, petitionLookup), state, pageBrowse),
       stageFilterOptions: renderStageFilterOptions(stageFilter),
       petitionsDue: evaluateAction(state, person, 'moderate').allowed ? renderProposalsPastWindow(state, person) : '',
+      petitionsFactChecks: canReviewFactCheck(state, person, scope.ok ? scope.group : null)
+        ? renderFactCheckQueue(comments, petitionLookup, pageBrowse) : '',
       composeOpen: query.searchParams.has('compose') && canCompose ? 'open' : '',
     },
     { wantsPartial, title: 'Proposals & Votes', state },
@@ -202,6 +206,7 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
       allowEditing: canParticipate && petitionGate.allowed,
       allowSigning: canParticipate && voteGate.allowed,
       allowCommenting: canParticipate && postGate.allowed,
+      allowFactCheckReview: view === 'discussion' && canReviewFactCheck(state, person, scope.group),
       allowVoting: modules.votes,
       canVote: canParticipate && voteGate.allowed,
       voteNotice: canParticipate ? voteGate.message : 'Join the group to vote on this proposal.',
@@ -235,14 +240,17 @@ function requirePetitionAction(res, state, person, petitionId, { requireMembersh
   return petition;
 }
 
-function redirectToProposal(res, proposal, view, body = {}) {
-  const params = new URLSearchParams({
+function readSubmittedProposalBrowse(body) {
+  return readProposalBrowse(new URLSearchParams({
     stage: body.browseStage || '',
     q: body.browseSearch || '',
     topic: body.browseTopic || '',
     page: body.browsePage || '',
-  });
-  return sendRedirect(res, proposalHref(proposal, { ...readProposalBrowse(params), view, layout: body.discussionLayout }));
+  }));
+}
+
+function redirectToProposal(res, proposal, view, body = {}) {
+  return sendRedirect(res, proposalHref(proposal, { ...readSubmittedProposalBrowse(body), view, layout: body.discussionLayout }));
 }
 
 function renderPetitionScopeTabs({ state, person, activeGroupId }) {
@@ -984,6 +992,7 @@ export async function postPetitionComment({ req, res, state }) {
     stance,
     content,
     factCheck: Boolean(factCheck),
+    ...(factCheck ? { factCheckReviews: [] } : {}),
     argumentTitle,
     argumentParentId,
     evidenceLinks,
@@ -1008,6 +1017,54 @@ export async function postPetitionComment({ req, res, state }) {
   });
   await notifyProposalParticipants(state, { petition, commenter: person, note: entry, parent: resolvedArgumentParent });
   return redirectToProposal(res, petition, 'discussion', body);
+}
+
+export async function postFactCheckReview({ req, res, state }) {
+  if (!isModuleEnabled(state, 'petitions')) {
+    return sendModuleDisabledJson({ res, moduleKey: 'petitions', state });
+  }
+  const person = getPerson(req, state);
+  const body = await readRequestBody(req);
+  const petitionId = sanitizeText(body.petitionId, 120);
+  const petition = requirePetitionAction(res, state, person, petitionId, { requireMembership: false });
+  if (!petition) return;
+  const group = findGroupById(state, petition.groupId);
+  if (!canReviewFactCheck(state, person, group)) {
+    return sendJson(res, 403, { error: 'fact_check_moderator_required', message: 'A moderator for this proposal can record a fact-check review.' });
+  }
+  if (readGroupScope(sanitizeText(body.reviewGroupId, 80)) !== (petition.groupId || null)) {
+    return sendJson(res, 409, { error: 'fact_check_changed', message: 'The proposal moved to a different lane. Reopen the note before recording a review.' });
+  }
+  const noteId = sanitizeText(body.noteId, 120);
+  const note = findVisibleEntry(state.discussions, state, (entry) => entry.id === noteId && entry.petitionId === petitionId);
+  const result = recordFactCheckReview(note, person, body);
+  if (!result.review) {
+    return sendJson(res, result.status, { error: result.error, message: result.message });
+  }
+  const { review } = result;
+  await persistDiscussions(state);
+  await logTransaction(state, {
+    type: 'petition_fact_check_review',
+    actorHash: person.pidHash,
+    petitionId,
+    providerLocal: true,
+    payload: { noteId, reviewId: review.id, status: review.status },
+  });
+  const requester = findSessionByHash(state, note.authorHash);
+  if (requester && requester.pidHash !== person.pidHash && canReadProposal(state, requester, petition)) {
+    await createNotification(state, {
+      type: review.status === 'reviewed' ? 'petition_fact_check_reviewed' : 'petition_fact_check_reopened',
+      recipientHash: requester.pidHash,
+      petitionId,
+      noteId,
+      message: review.status === 'reviewed' ? 'A moderator recorded a review of your request.' : 'A moderator reopened your request.',
+    });
+  }
+  return sendRedirect(res, proposalNoteHref(petition, noteId, {
+    ...readSubmittedProposalBrowse(body),
+    layout: body.discussionLayout,
+    stance: body.discussionStance === normalizeCommentStance(note.stance) ? body.discussionStance : '',
+  }));
 }
 
 function groupCommentsByPetition(comments = []) {

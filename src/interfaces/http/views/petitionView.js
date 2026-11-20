@@ -24,7 +24,9 @@ import {
 import { resolveDelegation } from '../../../modules/delegation/delegation.js';
 import { canPostToGroupLane } from '../../../modules/groups/groupScope.js';
 import { canonicalizeTopicKey } from '../../../modules/topics/topicMatch.js';
-import { proposalBrowseHref, proposalHref, resolveProposalScope } from '../../../modules/petitions/proposalLinks.js';
+import { proposalBrowseHref, proposalHref, proposalNoteFragment, resolveProposalScope } from '../../../modules/petitions/proposalLinks.js';
+import { readFactCheck } from '../../../modules/petitions/factChecks.js';
+import { renderFactCheckBadge, renderFactCheckFilter, renderFactCheckReview } from '../../../modules/petitions/http/factCheckView.js';
 import { describePromotionTrail } from '../../../modules/groups/promotion.js';
 import { describeProposalWindow, listProposalsPastWindow } from '../../../modules/petitions/windows.js';
 
@@ -110,8 +112,8 @@ export function renderProposalBrowseFields(browse) {
 
 export function renderProposalWorkspace(proposal, options) {
   const {
-    state, person, scope, browse, view, stance = '', layout = '', reply = '', signatures, comments, votes,
-    allowEditing, allowSigning, allowCommenting, allowVoting, canVote, canModerate,
+    state, person, scope, browse, view, stance = '', layout = '', reply = '', factCheck = '', signatures, comments, votes,
+    allowEditing, allowSigning, allowCommenting, allowFactCheckReview, allowVoting, canVote, canModerate,
   } = options;
   const revisions = Array.isArray(proposal.versions) ? proposal.versions : [];
   const stage = normalizeStage(proposal.status);
@@ -140,9 +142,11 @@ export function renderProposalWorkspace(proposal, options) {
   let content;
   let action = '';
   if (view === 'discussion') {
-    const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, ...options }));
+    const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, factCheck, ...options }));
     const canComment = allowCommenting && stage !== 'closed';
-    content = renderDiscussionBlock(proposal, comments, state, { canComment, formFields, stance, layout, reply, discussionHref });
+    content = renderDiscussionBlock(proposal, comments, state, {
+      canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref,
+    });
     if (canComment) {
       action = `<a class="cta" href="#proposal-comment">${reply ? 'Go to the form' : 'Add a contribution'}</a>`;
     }
@@ -646,24 +650,30 @@ function renderRevisionHistory(petition, state, href) {
   `;
 }
 
-function renderDiscussionBlock(petition, comments, state, { canComment, formFields, stance, layout, reply, discussionHref }) {
+function renderDiscussionBlock(petition, comments, state, {
+  canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref,
+}) {
   const ordered = comments.slice().sort(sortByCreatedAt);
-  const shown = stance ? ordered.filter((comment) => normalizeCommentStance(comment.stance) === stance) : ordered;
+  const shown = ordered.filter((comment) => (!stance || normalizeCommentStance(comment.stance) === stance) &&
+    (!factCheck || readFactCheck(comment)?.status === factCheck));
   const shownIds = new Set(shown.map((comment) => comment.id));
   const titles = indexArgumentTitles(ordered);
   const replyTitle = canComment && titles.get(reply);
-  const unfilteredHref = discussionHref({ stance: '' });
-  const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(id))}`;
+  const unfilteredHref = discussionHref({ stance: '', factCheck: '' });
+  const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}${escapeHtml(proposalNoteFragment(id))}`;
   const renderNote = (comment) => renderPetitionComment(comment, state, {
     parentLabel: titles.get(comment.argumentParentId),
     parentHref: comment.argumentParentId ? noteHref(comment.argumentParentId) : '',
-    permalink: `${unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(comment.id))}`,
+    permalink: `${unfilteredHref}${escapeHtml(proposalNoteFragment(comment.id))}`,
     replyHref: canComment ? `${discussionHref({ reply: comment.id })}#proposal-comment` : '',
+    factCheckReview: renderFactCheckReview(comment, state, { allowed: allowFactCheckReview, groupId: petition.groupId, formFields, layout, stance }),
   });
   const discussionList = shown.length
     ? layout === 'threads' ? renderArgumentThreads(shown, renderNote)
       : `<ul class="discussion-list">${shown.map((note) => `<li>${renderNote(note)}</li>`).join('')}</ul>`
-    : stance
+    : factCheck
+      ? `<p>No fact-check requests match these filters. <a href="${unfilteredHref}" data-partial>Show all notes</a>.</p>`
+      : stance
       ? `<p>No note on this proposal is marked ${escapeHtml(getCommentStanceLabel(stance))} yet. <a href="${unfilteredHref}" data-partial>Show all notes</a>.</p>`
       : renderEmptyState('No discussion notes yet.', { size: 'small' });
   return `
@@ -676,6 +686,7 @@ function renderDiscussionBlock(petition, comments, state, { canComment, formFiel
             <a class="filter-links__link" href="${discussionHref({ layout: 'threads' })}"${layout ? ' aria-current="page"' : ''} data-partial>Threads</a>
           </nav>` : ''}
         ${renderStanceFilter(comments, stance, (key) => discussionHref({ stance: key }))}
+        ${renderFactCheckFilter(comments, factCheck, (key) => discussionHref({ factCheck: key }))}
       </header>
       ${discussionList}
       ${canComment && reply && !replyTitle ? `
@@ -742,12 +753,12 @@ function ownArgumentTitle(node) {
   return node?.argumentParentId && title === 'Argument note' ? '' : title;
 }
 
-function renderPetitionComment(comment, state, { parentLabel, parentHref, permalink, replyHref }) {
+function renderPetitionComment(comment, state, { parentLabel, parentHref, permalink, replyHref, factCheckReview }) {
   const evidenceLinks = Array.isArray(comment.evidenceLinks) ? comment.evidenceLinks : [];
   const stance = normalizeCommentStance(comment.stance);
   const title = ownArgumentTitle(comment);
   return `
-    <article class="discussion comment-card comment-card--${stance}" id="proposal-note-${escapeHtml(comment.id)}">
+    <article class="discussion comment-card comment-card--${stance}" id="proposal-note-${escapeHtml(comment.id)}" tabindex="-1">
       <header class="topic-head">
         ${renderActorAvatar(state, comment.authorHash || 'anonymous', { size: 'sm' })}
         <div class="topic-info">
@@ -757,7 +768,7 @@ function renderPetitionComment(comment, state, { parentLabel, parentHref, permal
           </div>
           <div class="topic-meta">
             <span class="pill stance stance--${stance}">${escapeHtml(getCommentStanceLabel(stance))}</span>
-            ${comment.factCheck ? '<span class="pill warning">Fact check</span>' : ''}
+            ${renderFactCheckBadge(comment)}
             ${renderPreviewPill(comment)}
             ${renderIssuerPill(comment)}
           </div>
@@ -769,6 +780,7 @@ function renderPetitionComment(comment, state, { parentLabel, parentHref, permal
         : 'The original claim is unavailable.'}</p>` : ''}
       <p>${escapeHtml(comment.content)}</p>
       ${renderEvidenceLinks(evidenceLinks)}
+      ${factCheckReview}
       <footer class="comment-card__actions small">
         <a href="${permalink}" data-partial>Permalink</a>
         ${replyHref ? `<a href="${replyHref}" data-partial>Reply</a>` : ''}
@@ -790,7 +802,7 @@ export function renderProposalDiscussionFeed(items, state, browse) {
       const stanceLabel = getCommentStanceLabel(comment.stance);
       const stanceKey = normalizeCommentStance(comment.stance);
       const stancePill = `<span class="pill stance stance--${escapeHtml(stanceKey)}">${escapeHtml(stanceLabel)}</span>`;
-      const factCheckPill = comment.factCheck ? '<span class="pill warning">Fact check</span>' : '';
+      const factCheckPill = renderFactCheckBadge(comment);
       const replyPill = comment.argumentParentId ? '<span class="pill ghost">Reply</span>' : '';
       const evidencePill = evidenceLinks.length ? '<span class="pill ghost">Evidence</span>' : '';
       const argumentLine = ownArgumentTitle(comment)

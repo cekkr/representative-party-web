@@ -623,6 +623,19 @@ read loop as three interactions by two agents.
 `content=The survey covers 14 health authorities out of more than 100: is that a sufficient sample for a national cap? I request a review of the sampling method.`
 → a fact-check request on a specific claim, not a vibe.
 
+**A3.5/evidence** `@giulia.ferrero` filters Discussion by Open fact checks and
+replies to Valentina with the sampling method — **[drive]**
+→ the evidence stays in the request’s thread. The sample documents the
+participating health authorities.
+
+**A3.5/review** `@elena.rossi` opens the request from the filtered proposal
+queue and records the sampling limitation with an evidence link — **[drive]**
+→ the note carries Elena’s review and the linked method. Giulia’s revised
+proposal and the later ballot retain their existing revision history.
+
+**A3.5/inbox** `@valentina.sanna` opens the review alert — **[drive]**
+→ the inbox opens the same request with the attributed review visible.
+
 **A3.6** `@sofia.bianchi` — `POST /petitions/comment` — `stance=concern`, `argumentTitle=Regional competence` — **[drive]**
 `content=Healthcare organization is a regional competence under Title V: a national cap by specialty risks a conflict of competences. The realistic lever is national monitoring plus recovery plans, not a uniform constraint.`
 → a concern with a title members can find in Discussion.
@@ -1385,7 +1398,7 @@ the doc keeps those as case descriptors.
 | Petition drafting + structured outline | A3.1, A3.12, A3.15 | — (deliberately off) |
 | Revisions + diffs (deliberation → text) | A3.2, A3.11 | — |
 | Signatures → quorum / below-quorum persistence | A3.3, A3.14, A3.16 | — |
-| Stance-tagged deliberation + fact-check | A3.4–A3.6 | — |
+| Stance-tagged deliberation, evidence replies, fact-check review and inbox | A3.4–A3.6, A3.5/evidence, A3.5/review, A3.5/inbox | — |
 | Threaded proposal discussion, rebuttal and reply alert | A3.6, A3.9, A3.9/inbox | — |
 | Notification preferences + observed read loop | A3.10/preferences, A3.10/observe, A3.10/read | — |
 | Pre-vote freeze (attributed) | A3.7 | — |

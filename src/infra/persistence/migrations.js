@@ -5,7 +5,7 @@ import { normalizeModuleSettings } from '../../modules/circle/modules.js';
 import { normalizeProviderBlindSettings } from '../../modules/circle/ringRegistry.js';
 import { normalizeExtensionInstallations } from '../../modules/extensions/registry.js';
 
-export const LATEST_SCHEMA_VERSION = 32;
+export const LATEST_SCHEMA_VERSION = 33;
 
 const MIGRATIONS = [
   {
@@ -803,6 +803,18 @@ const MIGRATIONS = [
           ...entry,
           noteId: entry?.noteId ?? null,
         })),
+      };
+    },
+  },
+  {
+    version: 33,
+    description: 'Initialize open fact-check requests on proposal notes and retain existing reviews.',
+    up(data) {
+      return {
+        ...data,
+        discussions: (Array.isArray(data.discussions) ? data.discussions : []).map((entry) =>
+          entry?.petitionId && entry.factCheck && !Array.isArray(entry.factCheckReviews)
+            ? { ...entry, factCheckReviews: [] } : entry),
       };
     },
   },

@@ -35,14 +35,16 @@ export function readProposalStance(params) {
 }
 
 export function readProposalDiscussion(params) {
+  const factCheck = params.get('factCheck');
   return {
     stance: readProposalStance(params),
     layout: params.get('layout') === 'threads' ? 'threads' : '',
     reply: sanitizeText(params.get('reply'), 120),
+    factCheck: factCheck === 'open' || factCheck === 'reviewed' ? factCheck : '',
   };
 }
 
-export function proposalHref(proposal, { view = '', stance = '', layout = '', reply = '', ...browse } = {}) {
+export function proposalHref(proposal, { view = '', stance = '', layout = '', reply = '', factCheck = '', ...browse } = {}) {
   const url = new URL(proposalBrowseHref(proposal.groupId, browse), 'http://local');
   url.searchParams.set('proposal', proposal.id);
   if (view && view !== 'overview') url.searchParams.set('view', view);
@@ -50,12 +52,17 @@ export function proposalHref(proposal, { view = '', stance = '', layout = '', re
     if (stance) url.searchParams.set('stance', stance);
     if (layout === 'threads') url.searchParams.set('layout', layout);
     if (reply) url.searchParams.set('reply', reply);
+    if (factCheck) url.searchParams.set('factCheck', factCheck);
   }
   return url.pathname + url.search;
 }
 
-export function proposalNoteHref(proposal, noteId) {
-  return `${proposalHref(proposal, { view: 'discussion' })}#proposal-note-${encodeURIComponent(noteId)}`;
+export function proposalNoteFragment(noteId) {
+  return `#proposal-note-${encodeURIComponent(noteId)}`;
+}
+
+export function proposalNoteHref(proposal, noteId, context = {}) {
+  return proposalHref(proposal, { ...context, view: 'discussion' }) + proposalNoteFragment(noteId);
 }
 
 export function resolveProposalScope(state, person, proposal) {

@@ -496,6 +496,15 @@ parent before the stance choices. Show the destination before Submit. If a submi
 rejected, preserve safe inputs and associate the error with the field or the
 form summary. Closed discussion is a readable state with a reason.
 
+Fact-check requests have open and reviewed filters in both reading layouts.
+Readers can follow an exact note link and see the latest attributed review,
+its evidence, and earlier reviews in a disclosure. Members can add evidence in
+a reply while discussion is open. The scope-checked Record review or Reopen
+request form sits on the note, and its response focuses that note with the
+original browse context. The collection shows authorized reviewers the oldest
+open requests in their filtered lane, with direct links back to the notes.
+[Review view](src/modules/petitions/http/factCheckView.js)
+
 ### Ballot states
 
 Use Citizen OS's separate casting, submitted, and outcome blocks as the
@@ -618,7 +627,7 @@ starting point for implementation.
 | [Discussion](src/modules/discussion/templates/discussion.html) `/discussion` | Scope header, searchable feed with topic-subtree filters, and focused contributions with an attributed reply list, reply permalinks, scope checks, and evidence. Reply links appear in authorized People activity and the inbox. | Recover safe values in ordinary forms and page long reply lists. |
 | [Forum](src/modules/forum/templates/forum.html) `/forum` | Searchable article rows and category-aware compose rail. A [focused article](src/modules/forum/templates/forum-thread.html) shows attributed replies oldest-first with evidence and a reply form. Posting returns to the same article. | Apply the collection and reply patterns to other conversation surfaces where appropriate. |
 | [Social](src/modules/social/templates/social.html) `/social/feed` | Attributed wall with permalinks, adjacent follow filters, and native compose with audience and attachment controls. A [focused update](src/modules/social/templates/social-post.html) shows its parent and replies under the source audience. | Inline recovery for ordinary forms. |
-| [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has a tinted header, chronological and threaded layouts, stance filters, note permalinks, and gated replies. Ballot leads with a voting timeline and previews a delegated hand-off. Overview shows the discussion window, and moderators get a Past their window queue. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
+| [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has chronological and threaded layouts, stance and fact-check status filters, note permalinks, and gated replies and reviews. Ballot leads with the voting timeline. Moderators get Past their window and Open fact checks queues. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
 | [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Back to results keeps the search and page across sections and group writes. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Apply the Activity pattern to other records as durable, gated source links become available. |
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
 | [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity links to recent readable proposals and Discussion conversations and replies. | Extend activity to other sources once their records have scope-aware links. |
@@ -668,7 +677,7 @@ keys have historical names, while their labels identify the content.
 | Social | `social-wall`, `social-compose`, `social-controls`, `social-follows`. Focused update `social-replies`; both use the `social` page key. The header and opened update stay visible. Filters sit in the main column. |
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
 | Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
-| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due` (moderators only, controller-rendered). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Both use the `petitions` page key. |
+| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Fact-check controls live on their notes inside `petitions-discussion`. Both use the `petitions` page key. |
 | Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox`, `pressure-map`, `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
@@ -982,6 +991,20 @@ blue accents, compact density, and enlarged text.
 [Scenario A driver](scripts/party-journeys.js) ·
 [Discussion replies](tests/discussion-replies.test.js) ·
 [Proposal alerts](tests/petition-scope.test.js) ·
+[Browser suite](tests/ui.test.js)
+
+### Fact-check review verification
+
+Scenario A follows Valentina’s sampling question through Giulia’s evidence reply,
+Elena’s review from the proposal queue, and Valentina’s inbox link back to the
+note. The HTTP tests cover open and reviewed filters, group moderator access,
+private lane withholding, concurrent copies of a review form, and durable
+reopening history. Puppeteer submits a review by keyboard with JavaScript off
+and reopens it with enhanced navigation, restoring focus on the same note.
+The review queue, open form, and reviewed note were checked in light and dark
+at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 with enlarged text.
+[Scenario A driver](scripts/party-journeys.js) ·
+[Fact-check tests](tests/fact-checks.test.js) ·
 [Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes

@@ -18,6 +18,7 @@ import {
   updatePetitionStatus,
   signPetitionRoute,
   postPetitionComment,
+  postFactCheckReview,
   promotePetition,
 } from '../modules/petitions/http/petitions.js';
 import { renderForumRoute, postThread, postComment } from '../modules/forum/http/forum.js';
@@ -64,6 +65,7 @@ const routes = [
   { method: 'POST', path: '/petitions/update', action: updatePetitionDraft, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/sign', action: signPetitionRoute, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/comment', action: postPetitionComment, browserForm: '/petitions' },
+  { method: 'POST', path: '/petitions/fact-check', action: postFactCheckReview, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/vote', action: castVote, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/status', action: updatePetitionStatus, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/promote', action: promotePetition, browserForm: '/petitions' },

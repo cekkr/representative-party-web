@@ -1653,6 +1653,76 @@ test('UI proposal search and threaded replies work with ordinary HTML', { timeou
   }
 });
 
+test('fact-check reviews open the exact note with native and enhanced forms', { timeout: 60000 }, async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const valentina = await createVerifiedSession(baseUrl, { pidHash: 'valentina-sanna' });
+  const elena = await createVerifiedSession(baseUrl, { pidHash: 'elena-rossi' });
+  assert.equal((await postForm(`${baseUrl}/admin`, { intent: 'session', sessionId: elena.sessionId, sessionRole: 'moderator' })).status, 200);
+  const draft = await postForm(`${baseUrl}/petitions`, {
+    title: 'Conditional intramoenia', topic: 'Healthcare / Waiting lists', summary: 'Review the evidence for a national cap.',
+  }, valentina);
+  const petitionId = new URL(draft.url).searchParams.get('proposal');
+  assert.ok(petitionId);
+  const requested = await postForm(`${baseUrl}/petitions/comment`, {
+    petitionId, content: 'Can a survey of 14 health authorities support a national cap?', stance: 'question', factCheck: 'yes',
+  }, valentina);
+  assert.equal(requested.status, 200);
+
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setViewport({ width: 320, height: 600 });
+  await setSessionCookie(page, baseUrl, elena.sessionId);
+  await page.setJavaScriptEnabled(false);
+  await page.goto(`${baseUrl}/petitions?q=intramoenia`);
+  await page.focus('#petitions-fact-checks a');
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  const hash = new URL(page.url()).hash;
+  assert.match(hash, /^#proposal-note-/);
+  const filter = 'nav[aria-label="Filter notes by fact-check status"]';
+  await page.focus(`${filter} a[href*="factCheck=open"]`);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('factCheck'), 'open');
+  const form = '[data-fact-check-review]';
+  await page.focus(`${form} summary`);
+  await page.keyboard.press('Enter');
+  await page.type(`${form} textarea[name="explanation"]`, 'The sample shows local variation and cannot establish national prevalence.');
+  await page.type(`${form} textarea[name="evidenceLinks"]`, 'https://example.rcn.it/waiting-lists/survey-method');
+  await page.focus(`${form} button[type="submit"]`);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).hash, hash);
+  assert.equal(new URL(page.url()).searchParams.get('factCheck'), null);
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'intramoenia');
+  assert.match(await page.$eval(hash, (card) => card.innerText), /cannot establish national prevalence/);
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload();
+  await page.focus(`${form} summary`);
+  await page.keyboard.press('Enter');
+  await page.type(`${form} textarea[name="explanation"]`, 'The next dataset includes additional regions.');
+  await page.focus(`${form} button[type="submit"]`);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((target) => document.querySelector(target)?.textContent.includes('includes additional regions') &&
+    document.activeElement === document.querySelector(target), {}, hash);
+  assert.match(await page.$eval(hash, (card) => card.innerText), /Reopened by/);
+  assert.equal(new URL(page.url()).hash, hash);
+
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      const overflows = await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+        document.body.dataset.uiTextScale = 'large';
+        document.querySelector('[data-fact-check-review]').open = true;
+        return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+      }, theme);
+      assert.equal(overflows, false, `${theme} review fits at ${width} px`);
+    }
+  }
+});
+
 // An expanded compose form is taller than a short viewport. Two layout choices break
 // it, and both shipped at some point: capping the aside with overflow:auto clips the
 // form so its submit button sits outside the rail's visible box, and making the aside

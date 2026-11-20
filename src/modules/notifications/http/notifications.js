@@ -80,6 +80,8 @@ const NOTIFICATION_TYPE_LABELS = {
   petition_comment_reply: 'Reply to your proposal note',
   petition_created: 'Proposal created',
   petition_drafted: 'Proposal drafted',
+  petition_fact_check_reviewed: 'Fact-check request reviewed',
+  petition_fact_check_reopened: 'Fact-check request reopened',
   petition_quorum: 'Proposal reached quorum',
   petition_revision: 'Proposal revised',
   petition_signed: 'Proposal signed',
