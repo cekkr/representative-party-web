@@ -1017,6 +1017,7 @@ async function journeyVote(browser, petitionId) {
     form.querySelector('select[name="status"]').value = 'vote';
     const confirm = form.querySelector('input[name="confirmFreeze"]');
     if (confirm) confirm.checked = true;
+    form.querySelector('input[name="scheduleClose"]').checked = true;
     form.querySelector('button[type="submit"]')?.click();
     return true;
   }, petitionId);
@@ -1031,6 +1032,7 @@ async function journeyVote(browser, petitionId) {
   await expectText(elena, 'Revision used for the ballot', 'the frozen ballot links to its exact attributed revision');
   await openProposal(elena, petitionId, 'ballot');
   await expectText(elena, 'Frozen at', 'the draft is frozen and the freeze is attributed to the moderator');
+  await expectText(elena, 'Voting closes automatically.', 'the Ballot publishes the scheduled cutoff');
   await expectText(elena, 'A 20% cap per specialty', 'the frozen action reflects the economist’s revision');
 
   // Members vote — and Luca votes no, so the tally is not a rubber stamp.

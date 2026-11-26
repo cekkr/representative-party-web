@@ -200,10 +200,12 @@ whole deliberation, a stance with no notes is not offered, and a filtered view
 with no matches links back to all notes. A rebuttal whose claim is filtered out
 still names it and links to it in the unfiltered view. Each note carries a quiet
 leading edge matching its labelled stance. History
-links the exact frozen revision to its ballot. Ballot leads with a voting timeline: when voting opened or closed (and who
-closed it), the constitution's vote window with the days left, and the delegate
-window. The vote window is published guidance, so the timeline says a moderator
-closes voting. The frozen text, personal choice or delegation state, and outcome
+links the exact frozen revision to its ballot. Ballot leads with a voting timeline
+showing when voting opened or closed, the advisory vote window or binding UTC
+deadline, and the delegate window. The moderator can opt into automatic closing
+when freezing the revision. Ballot names the moderator after a manual close and
+shows “as scheduled” when the cutoff closes voting. Group Activity also identifies
+scheduled closes. The frozen text, personal choice or delegation state, and outcome
 follow. Before an eligible member chooses, Ballot says what handing the ballot
 to a delegate would do: the holder, the intermediate delegate on a transitive
 chain, the matching category, and the delegate's window. It also says when no
@@ -213,7 +215,8 @@ discussion opened and the constitution's discussion window with the days left, o
 that the opening predates recording. Moderators see a "Past their window" panel at
 the top of the `/petitions` rail. Each row links the proposal's Overview (discussion)
 or Ballot (voting), says when the window ended and in which lane, and names the
-next decision. The panel only lists; the stage form on the record does the work.
+next decision. The queue lists advisory windows. Scheduled ballots close without
+a moderator returning to the record.
 Moderation and quorum-driven
 voting both record a frozen snapshot. Legacy ballots can identify that a
 snapshot is unavailable. Successful writes return to the applicable record
@@ -516,6 +519,7 @@ policy. A chart may accompany exact counts and accessible labels.
 | Member's state | Personal block and action |
 | --- | --- |
 | Voting open, eligible, no existing choice | Explain the decision and show the existing ballot choices as labelled native controls. Show when a delegation would apply. |
+| Scheduled voting open | Publish the exact UTC cutoff ahead of the frozen text and explain that the delegate's window ends by the same cutoff. |
 | Direct vote recorded | Read back the actual vote. Where a change is allowed, preselect the current choice in the edit form. |
 | Delegated and pending | Show the named holder, matching topic and deadline if any, with the direct override available under the existing policy. Keep pending outside yes, no, and abstain. |
 | Delegated and resolved | Explain the chain and resulting choice or lapse. Apply the shared ballot resolution, including the rules for an unresolvable or lapsed ballot. |
@@ -627,7 +631,7 @@ starting point for implementation.
 | [Discussion](src/modules/discussion/templates/discussion.html) `/discussion` | Scope header, searchable feed with topic-subtree filters, and focused contributions with an attributed reply list, reply permalinks, scope checks, and evidence. Reply links appear in authorized People activity and the inbox. | Recover safe values in ordinary forms and page long reply lists. |
 | [Forum](src/modules/forum/templates/forum.html) `/forum` | Searchable article rows and category-aware compose rail. A [focused article](src/modules/forum/templates/forum-thread.html) shows attributed replies oldest-first with evidence and a reply form. Posting returns to the same article. | Apply the collection and reply patterns to other conversation surfaces where appropriate. |
 | [Social](src/modules/social/templates/social.html) `/social/feed` | Attributed wall with permalinks, adjacent follow filters, and native compose with audience and attachment controls. A [focused update](src/modules/social/templates/social-post.html) shows its parent and replies under the source audience. | Inline recovery for ordinary forms. |
-| [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has chronological and threaded layouts, stance and fact-check status filters, note permalinks, and gated replies and reviews. Ballot leads with the voting timeline. Moderators get Past their window and Open fact checks queues. Reads and writes use the stored lane. | SSR form recovery. A binding close date once voting closes on schedule. |
+| [Proposals](src/modules/petitions/templates/petitions.html) `/petitions` | Search disclosure, category and stage filters, and stage-banded cards. Scoped Overview, Discussion, History, and Ballot. Discussion has chronological and threaded layouts, stance and fact-check status filters, note permalinks, and gated replies and reviews. Ballot leads with the voting timeline and exact UTC cutoff when scheduled. Moderators get Past their window and Open fact checks queues. Reads and writes use the stored lane. | SSR form recovery. |
 | [Groups](src/modules/groups/templates/groups.html) `/groups` | Searchable, paginated branch tree and category browse; focused Overview, Members, Decisions, Activity, and gated Settings with canonical scoped lane links. Decisions separates open elections, current results per category, and earlier results. Activity lists elections, lane work, moves, requests, and roster changes. Managers can also review settings changes. Overview previews the latest visible events. Back to results keeps the search and page across sections and group writes. Every write and browser-form refusal reports an outcome-toned notice under the section links. | Apply the Activity pattern to other records as durable, gated source links become available. |
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
 | [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity links to recent readable proposals and Discussion conversations and replies. | Extend activity to other sources once their records have scope-aware links. |
@@ -677,7 +681,7 @@ keys have historical names, while their labels identify the content.
 | Social | `social-wall`, `social-compose`, `social-controls`, `social-follows`. Focused update `social-replies`; both use the `social` page key. The header and opened update stay visible. Filters sit in the main column. |
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
 | Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
-| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Fact-check controls live on their notes inside `petitions-discussion`. Both use the `petitions` page key. |
+| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Fact-check controls live on their notes, and the scheduling option lives with the moderation form in `petition-overview`. Both use the `petitions` page key. |
 | Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox`, `pressure-map`, `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
@@ -1005,6 +1009,23 @@ The review queue, open form, and reviewed note were checked in light and dark
 at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 with enlarged text.
 [Scenario A driver](scripts/party-journeys.js) ·
 [Fact-check tests](tests/fact-checks.test.js) ·
+[Browser suite](tests/ui.test.js)
+
+### Scheduled ballot verification
+
+Scenario A opens the ALPI vote with automatic closing, follows the frozen
+revision from Ballot, reads its UTC cutoff, and records Luca's dissent.
+The browser regression selects the scheduling checkbox by keyboard with
+enhanced navigation and closes the ballot early using ordinary HTML. The seeded
+review also opens a scheduled vote by keyboard with JavaScript off and checks
+Ballot at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 in light and dark,
+with blue accents, compact density, enlarged text, and reduced motion.
+The HTTP and domain regressions cover moderator permission, a disabled vote
+window, a stale window on the form, the cutoff surviving a governance change and
+restart, refused local and gossip votes, and audit recovery. At the cutoff, an
+unresolved delegated ballot becomes an abstention and leaves the delegate's queue.
+[Scenario A driver](scripts/party-journeys.js) ·
+[Ballot tests](tests/ballot-timing.test.js) ·
 [Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes

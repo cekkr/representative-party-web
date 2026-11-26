@@ -656,9 +656,10 @@ economist's cap revision → author's response to the concerns. That chain *is*
 the deliberative workbench thesis (§4.3); a fixture without it shows a comment
 box, not deliberation.
 
-**A3.7** `@elena.rossi` — `POST /petitions/status` — `status=vote`, `confirmFreeze=yes` — **[drive]**
+**A3.7** `@elena.rossi` — `POST /petitions/status` — `status=vote`, `confirmFreeze=yes`, `scheduleClose=yes` — **[drive]**
 → the text freezes, **attributed to her, with a revision id**. Votes are cast
-against text that cannot move underneath them. The author cannot do this
+against text that cannot move underneath them. Ballot publishes the scheduled
+UTC cutoff seven days after opening. The author cannot do this
 (verified: `/petitions/status` requires `moderate`).
 
 **A3.8** members — `POST /petitions/vote` — `choice=yes|no|abstain|auto` — **[drive]**

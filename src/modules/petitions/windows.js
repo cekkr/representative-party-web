@@ -1,13 +1,9 @@
 import { getGovernanceSettings } from '../governance/constitution.js';
 import { filterVisibleEntries } from '../federation/replication.js';
 import { canReadProposal } from './proposalLinks.js';
+import { DAY_MS, scheduledVoteCutoff } from './voteTiming.js';
 
-// The constitution's discussion and vote windows are published guidance.
-// Nothing ends discussion or closes voting when they pass — a moderator does.
-// These helpers say where a proposal stands against its window so the
-// workspace can show it and moderators can find the ones that are due.
-
-export const DAY_MS = 1000 * 60 * 60 * 24;
+export { DAY_MS } from './voteTiming.js';
 
 export function normalizeProposalStage(status = '') {
   const normalized = String(status || '').toLowerCase();
@@ -57,6 +53,7 @@ export function describeProposalWindow(state, proposal, now = Date.now()) {
 export function listProposalsPastWindow(state, person, { now = Date.now(), limit = 8 } = {}) {
   const due = [];
   for (const proposal of filterVisibleEntries(state.petitions || [], state)) {
+    if (scheduledVoteCutoff(proposal) !== null) continue;
     const window = describeProposalWindow(state, proposal, now);
     if (!window?.known || !window.elapsed) continue;
     if (!canReadProposal(state, person, proposal)) continue;

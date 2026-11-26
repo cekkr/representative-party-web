@@ -2,6 +2,7 @@ import { computeLedgerHash, verifyLedgerEnvelope } from '../circle/federation.js
 import { getEffectivePolicy } from '../circle/policy.js';
 import { persistLedger, persistPeers, persistSettings, persistVotes } from '../../infra/persistence/storage.js';
 import { verifyVoteEnvelope } from '../votes/voteEnvelope.js';
+import { scheduledVoteCutoff } from '../petitions/voteTiming.js';
 import { mergeProviderBlindAnnouncement } from '../circle/ringRegistry.js';
 import { decideStatus, getReplicationProfile } from './replication.js';
 import { normalizePeerUrl } from './peers.js';
@@ -208,6 +209,8 @@ export async function ingestVoteGossip({ state, envelopes = [], statusHint, peer
   let hardFailure = false;
   const errors = [];
 
+  const cutoffs = new Map((state.petitions || []).filter((proposal) => proposal.scheduledCloseAt)
+    .map((proposal) => [proposal.id, scheduledVoteCutoff(proposal)]));
   for (const envelope of envelopes || []) {
     if (!envelope) continue;
     const verification = verifyVoteEnvelope(envelope, { providerBlind: state.settings?.providerBlind });
@@ -234,6 +237,15 @@ export async function ingestVoteGossip({ state, envelopes = [], statusHint, peer
       rejected += 1;
       errors.push({ error: 'missing_fields', petitionId: envelope.petitionId || null });
       continue;
+    }
+    const cutoff = cutoffs.get(envelope.petitionId);
+    if (cutoff != null) {
+      const castAt = Date.parse(envelope.createdAt);
+      if (!Number.isFinite(castAt) || castAt >= cutoff || Date.now() >= cutoff) {
+        rejected += 1;
+        errors.push({ error: 'scheduled_vote_ended', petitionId: envelope.petitionId });
+        continue;
+      }
     }
     const voteKey = `${envelope.petitionId}:${envelope.authorHash}`;
     const issuer = envelope.issuer || peerHint || null;

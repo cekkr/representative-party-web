@@ -4,6 +4,7 @@ import { HOST, MEDIA, PORT, REQUEST_BODY } from '../config.js';
 import { loadExtensions } from '../modules/extensions/registry.js';
 import { startGossipScheduler } from '../modules/federation/gossip.js';
 import { loadOutboundTransports } from '../modules/messaging/transports.js';
+import { startProposalCloseScheduler } from '../modules/petitions/closeScheduler.js';
 import { startTopicGardenerScheduler } from '../modules/topics/gardenerSync.js';
 import { initState, persistSettings } from '../infra/persistence/storage.js';
 import { sendJson } from '../shared/utils/http.js';
@@ -85,6 +86,8 @@ export async function startServer() {
   }
   state.gossipStop = startGossipScheduler(state);
   state.topicGardenerStop = startTopicGardenerScheduler(state);
+  const proposalCloseScheduler = startProposalCloseScheduler(state);
+  await proposalCloseScheduler.sweep();
 
   const server = http.createServer((req, res) => {
     routeRequest(req, res, state).catch((error) => {
@@ -111,6 +114,7 @@ export async function startServer() {
     });
   });
 
+  server.once('close', proposalCloseScheduler.stop);
   server.listen(PORT, HOST, () => {
     console.log(`Organization Web server running at http://${HOST}:${server.address().port}`);
   });

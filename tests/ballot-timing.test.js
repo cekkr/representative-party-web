@@ -1,12 +1,57 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { createVerifiedSession } from './helpers/auth.js';
-import { fetchText, postForm } from './helpers/http.js';
+import { fetchText, postForm, postJson } from './helpers/http.js';
 import { getAvailablePort, startServer } from './helpers/server.js';
 import { runMigrations } from '../src/infra/persistence/migrations.js';
+import { closeScheduledProposals } from '../src/modules/petitions/closeScheduler.js';
+import { DAY_MS, isProposalVotingOpen } from '../src/modules/petitions/voteTiming.js';
+import { listBallotsAwaitingDelegate, tallyVotes } from '../src/modules/delegation/delegatedBallots.js';
 
 const timeline = (html) => html.match(/<dl class="ballot-timing"[^>]*>([\s\S]*?)<\/dl>/)?.[1] || '';
+
+test('scheduled close stops voting at the cutoff and can retry its audit after restart', async () => {
+  const now = Date.parse('2026-05-20T12:00:00Z');
+  const scheduledCloseAt = new Date(now).toISOString();
+  const proposal = { id: 'cup', status: 'open', scheduledCloseAt };
+  const vote = { petitionId: proposal.id, authorHash: 'giulia', choice: 'delegate', envelope: { delegate: { hash: 'marco' } } };
+  let savedPetitions;
+  const state = {
+    petitions: [proposal],
+    votes: [vote],
+    settings: {},
+    store: {
+      async savePetitions(petitions) { savedPetitions = structuredClone(petitions); },
+      async saveTransactions() { throw new Error('Audit store unavailable'); },
+    },
+  };
+
+  assert.equal(isProposalVotingOpen(proposal, now - 1), true);
+  assert.equal(listBallotsAwaitingDelegate(state, 'marco', { now: now - 1 }).length, 1);
+  assert.equal(tallyVotes(state, [vote], { now: now - 1 }).get(proposal.id).pending, 1);
+  await closeScheduledProposals(state, now - 1);
+  assert.equal(proposal.status, 'open');
+  assert.equal(isProposalVotingOpen(proposal, now), false);
+  assert.equal(listBallotsAwaitingDelegate(state, 'marco', { now }).length, 0);
+  assert.equal(tallyVotes(state, [vote], { now }).get(proposal.id).abstain, 1);
+  await assert.rejects(closeScheduledProposals(state, now), /Audit store unavailable/);
+  assert.equal(savedPetitions[0].closedAt, scheduledCloseAt);
+  assert.equal(savedPetitions[0].closedBy, 'schedule');
+  assert.ok(savedPetitions[0].pendingScheduledCloseAudit);
+
+  const restarted = { ...state, petitions: savedPetitions, transactions: [], store: { ...state.store, async saveTransactions() {} } };
+  await closeScheduledProposals(restarted, now + 1);
+  await closeScheduledProposals(restarted, now + 2);
+  assert.equal(savedPetitions[0].pendingScheduledCloseAudit, undefined);
+  assert.equal(restarted.transactions.length, 1);
+  assert.equal(restarted.transactions[0].createdAt, scheduledCloseAt);
+  assert.equal(restarted.transactions[0].providerLocal, true);
+  assert.equal(restarted.transactions[0].actorHash, null);
+});
 
 test('migration 29 gives existing proposals explicit closing fields', () => {
   const { data } = runMigrations({
@@ -82,4 +127,84 @@ test('Ballot shows the voting timeline and what handing the ballot to a delegate
   const reopened = timeline((await fetchText(ballotUrl, { headers: { Cookie: marco.cookie } })).text);
   assert.doesNotMatch(reopened, /Voting closed/);
   assert.match(reopened, /Vote window/);
+});
+
+test('a moderator can schedule a ballot and an overdue cutoff survives restart', async (t) => {
+  const port = await getAvailablePort();
+  const dir = await mkdtemp(join(tmpdir(), 'weborg-ballot-schedule-'));
+  const kvFile = join(dir, 'store.json');
+  const options = { port, kvFile, dataAdapter: 'kv', dataMode: 'hybrid', extraEnv: { ENFORCE_CIRCLE: 'true' } };
+  let server = await startServer(options);
+  t.after(async () => {
+    await server.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const { baseUrl } = server;
+  const giulia = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  const elena = await createVerifiedSession(baseUrl, { pidHash: 'elena-rossi' });
+  await postForm(`${baseUrl}/admin`, { intent: 'session', sessionId: elena.sessionId, sessionRole: 'moderator' });
+  await postForm(`${baseUrl}/admin`, { intent: 'governance', governanceVoteWindowDays: '0' });
+  const draft = await postForm(`${baseUrl}/petitions`, {
+    title: 'Publish CUP waiting times weekly',
+    summary: 'Every ASP publishes class B waiting times each week.',
+    topic: 'Healthcare / Waiting lists',
+  }, giulia);
+  const ballotUrl = new URL(draft.url);
+  ballotUrl.searchParams.set('view', 'ballot');
+  const petitionId = ballotUrl.searchParams.get('proposal');
+  const stage = (fields, who = elena) => postForm(`${baseUrl}/petitions/status`, { petitionId, ...fields }, who);
+  const openFields = { status: 'vote', confirmFreeze: 'yes', scheduleClose: 'yes' };
+  assert.equal((await stage(openFields, giulia)).status, 401);
+  const disabledSchedule = await stage(openFields);
+  assert.equal(disabledSchedule.status, 400);
+  assert.equal((await disabledSchedule.json()).error, 'vote_schedule_unavailable');
+
+  await postForm(`${baseUrl}/admin`, { intent: 'governance', governanceVoteWindowDays: '7' });
+  const stale = await stage({ ...openFields, scheduleWindowDays: '14' });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error, 'vote_schedule_changed');
+  assert.equal((await stage({ ...openFields, scheduleWindowDays: '7' })).status, 200);
+  const readBallot = async (partial = false) => (await fetchText(ballotUrl, {
+    headers: { Cookie: giulia.cookie, ...(partial ? { 'X-Requested-With': 'partial' } : {}) },
+  })).text;
+  const before = timeline(await readBallot());
+  const openedAt = before.match(/<dt>Voting opened<\/dt><dd><time datetime="([^"]+)"/)?.[1];
+  const scheduledAt = before.match(/<dt>Scheduled close<\/dt><dd><time datetime="([^"]+)"/)?.[1];
+  assert.equal(Date.parse(scheduledAt) - Date.parse(openedAt), 7 * DAY_MS);
+  assert.match(before, /UTC<\/time>\. Voting closes automatically/);
+  await postForm(`${baseUrl}/admin`, { intent: 'governance', governanceVoteWindowDays: '14' });
+  assert.equal(timeline(await readBallot(true)), before);
+  assert.equal((await postForm(`${baseUrl}/petitions/vote`, { petitionId, choice: 'yes' }, giulia)).status, 200);
+
+  // Move the saved schedule into the past while the provider is stopped.
+  await server.stop();
+  const data = JSON.parse(await readFile(kvFile, 'utf8'));
+  const proposal = data.petitions.find((item) => item.id === petitionId);
+  const { envelope } = data.votes.find((vote) => vote.petitionId === petitionId);
+  const cutoff = new Date(Math.max(Date.now(), Date.parse(envelope.createdAt) + 1)).toISOString();
+  proposal.scheduledCloseAt = cutoff;
+  await writeFile(kvFile, JSON.stringify(data));
+  server = await startServer(options);
+
+  const closed = await readBallot(true);
+  assert.ok(timeline(closed).includes(`datetime="${cutoff}"`));
+  assert.match(timeline(closed), /Voting closed[\s\S]*as scheduled/);
+  assert.doesNotMatch(closed, /id="proposal-vote"|@schedule/);
+  assert.match(closed, /yes: 1/);
+  assert.equal((await postForm(`${baseUrl}/petitions/vote`, { petitionId, choice: 'no' }, giulia)).status, 400);
+  const gossip = await postJson(`${baseUrl}/votes/gossip`, { entries: [envelope] });
+  assert.equal(gossip.status, 200);
+  const replication = await gossip.json();
+  assert.equal(replication.rejected, 1);
+  assert.deepEqual(replication.errors, [{ error: 'scheduled_vote_ended', petitionId }]);
+
+  const saved = JSON.parse(await readFile(kvFile, 'utf8'));
+  assert.equal(saved.petitions.find((item) => item.id === petitionId).closedBy, 'schedule');
+  assert.equal(saved.transactions.filter((entry) => entry.petitionId === petitionId && entry.payload?.closedBy === 'schedule').length, 1);
+  assert.equal((await stage({ status: 'vote', confirmFreeze: 'yes' })).status, 200);
+  const reopened = await readBallot();
+  assert.match(timeline(reopened), /14 days[\s\S]*A moderator closes voting/);
+  assert.doesNotMatch(timeline(reopened), /Scheduled close|Voting closed/);
+  assert.match(reopened, /id="proposal-vote"/);
 });

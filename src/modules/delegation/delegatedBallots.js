@@ -1,5 +1,6 @@
 import { getGovernanceSettings } from '../governance/constitution.js';
 import { MAX_DELEGATION_CHAIN_DEPTH } from './delegation.js';
+import { DAY_MS, isProposalVotingOpen, scheduledVoteCutoff } from '../petitions/voteTiming.js';
 
 // A delegated ballot is a vote a member cast *by handing the choice to their delegate*.
 // It is deliberately not a choice of its own: it stays open until the delegate votes, and
@@ -13,7 +14,6 @@ import { MAX_DELEGATION_CHAIN_DEPTH } from './delegation.js';
 export const DELEGATED_CHOICE = 'delegate';
 export const DEFAULT_DELEGATE_VOTE_WINDOW_DAYS = 5;
 
-const DAY_MS = 1000 * 60 * 60 * 24;
 const DIRECT_CHOICES = new Set(['yes', 'no', 'abstain']);
 
 // Days a delegate has to cast a ballot handed to them before it lapses. 0 disables the
@@ -34,13 +34,15 @@ export function normalizeVoteChoice(value) {
 export function readDelegatedBallot(vote) {
   if (!vote) return null;
   const choice = String(vote.choice || '').trim().toLowerCase();
-  if (vote.delegate?.hash && choice === DELEGATED_CHOICE) {
+  // Replicated ballots keep the binding inside the accepted vote envelope.
+  const binding = vote.delegate?.hash ? vote.delegate : vote.envelope?.delegate;
+  if (binding?.hash && choice === DELEGATED_CHOICE) {
     return {
-      delegateHash: String(vote.delegate.hash),
-      via: vote.delegate.via || 'direct',
-      topic: vote.delegate.topic || null,
-      delegatedAt: vote.delegate.at || vote.createdAt || null,
-      deadline: vote.delegate.deadline || null,
+      delegateHash: String(binding.hash),
+      via: binding.via || 'direct',
+      topic: binding.topic || null,
+      delegatedAt: binding.at || vote.createdAt || null,
+      deadline: binding.deadline || null,
     };
   }
   if (choice.startsWith(`${DELEGATED_CHOICE}:`)) {
@@ -73,6 +75,12 @@ export function buildDelegatedBallot({ delegateHash, via = 'direct', topic = nul
   };
 }
 
+export function effectiveDelegateDeadline(deadline, voteCutoff) {
+  const delegateCutoff = Date.parse(deadline);
+  if (voteCutoff === null || (Number.isFinite(delegateCutoff) && delegateCutoff <= voteCutoff)) return deadline;
+  return new Date(voteCutoff).toISOString();
+}
+
 // Index votes as petitionId → authorHash → vote, so chain resolution is a map lookup rather
 // than a scan of the whole vote store per hop.
 export function buildPetitionVoteIndex(votes = []) {
@@ -98,13 +106,13 @@ export function buildPetitionVoteIndex(votes = []) {
 //   pending    — delegated, the window is still open, nobody in the chain has voted yet
 //   lapsed     — delegated, the window closed with no delegate vote; counts as abstain
 //   unresolved — the chain cycled or ran past the depth cap; counts as abstain
-export function resolveVoteChoice(state, vote, { byAuthor = new Map(), now = Date.now() } = {}) {
+export function resolveVoteChoice(state, vote, { byAuthor = new Map(), now = Date.now(), voteCutoff = null } = {}) {
   const ballot = readDelegatedBallot(vote);
   if (!ballot) {
     return { status: 'direct', choice: normalizeVoteChoice(vote?.choice), hops: 0 };
   }
 
-  const deadline = ballot.deadline;
+  const deadline = effectiveDelegateDeadline(ballot.deadline, voteCutoff);
   const deadlineMs = deadline ? Date.parse(deadline) : NaN;
   const hasDeadline = Number.isFinite(deadlineMs);
   const expired = hasDeadline && deadlineMs <= now;
@@ -168,6 +176,7 @@ export function resolveVoteChoice(state, vote, { byAuthor = new Map(), now = Dat
 // misreport the outcome for as long as the delegate still has time to vote.
 export function tallyVotes(state, votes = [], { now = Date.now() } = {}) {
   const index = buildPetitionVoteIndex(votes);
+  const petitions = new Map((state?.petitions || []).map((petition) => [petition.id, petition]));
   const buckets = new Map();
   for (const vote of votes || []) {
     if (!vote?.petitionId) continue;
@@ -177,7 +186,8 @@ export function tallyVotes(state, votes = [], { now = Date.now() } = {}) {
       buckets.set(vote.petitionId, tally);
     }
     const byAuthor = index.get(vote.petitionId) || new Map();
-    const resolution = resolveVoteChoice(state, vote, { byAuthor, now });
+    const voteCutoff = scheduledVoteCutoff(petitions.get(vote.petitionId));
+    const resolution = resolveVoteChoice(state, vote, { byAuthor, now, voteCutoff });
     if (resolution.status !== 'direct') tally.delegated += 1;
     if (resolution.status === 'pending') {
       tally.pending += 1;
@@ -204,14 +214,14 @@ export function listBallotsAwaitingDelegate(state, delegateHash, { now = Date.no
 
   for (const vote of votes) {
     if (!isDelegatedVote(vote)) continue;
+    const petition = petitions.get(vote.petitionId);
+    if (!isProposalVotingOpen(petition, now)) continue;
     const byAuthor = index.get(vote.petitionId) || new Map();
-    const resolution = resolveVoteChoice(state, vote, { byAuthor, now });
+    const resolution = resolveVoteChoice(state, vote, { byAuthor, now, voteCutoff: scheduledVoteCutoff(petition) });
     if (resolution.status !== 'pending' && !(includeLapsed && resolution.status === 'lapsed')) continue;
     // `awaitingHash` is the person the chain is actually stuck on, which is what makes this
     // an inbox rather than a list of everyone who ever named this delegate.
     if (resolution.awaitingHash !== delegateHash) continue;
-    const petition = petitions.get(vote.petitionId);
-    if (!petition || !isOpenForVoting(petition.status)) continue;
     rows.push({ vote, petition, resolution, ownerHash: vote.authorHash });
   }
 
@@ -230,11 +240,11 @@ export function listDelegatedBallotsForOwner(state, ownerHash, { now = Date.now(
 
   for (const vote of votes) {
     if (vote.authorHash !== ownerHash || !isDelegatedVote(vote)) continue;
-    const byAuthor = index.get(vote.petitionId) || new Map();
-    const resolution = resolveVoteChoice(state, vote, { byAuthor, now });
     const petition = petitions.get(vote.petitionId);
     if (!petition) continue;
-    rows.push({ vote, petition, resolution, open: isOpenForVoting(petition.status) });
+    const byAuthor = index.get(vote.petitionId) || new Map();
+    const resolution = resolveVoteChoice(state, vote, { byAuthor, now, voteCutoff: scheduledVoteCutoff(petition) });
+    rows.push({ vote, petition, resolution, open: isProposalVotingOpen(petition, now) });
   }
 
   rows.sort(compareByDeadline);
@@ -261,11 +271,6 @@ export function listOwnersFollowingDelegate(state, { petitionId, delegateHash, n
     if (follows) owners.push({ ownerHash: vote.authorHash, resolution });
   }
   return owners;
-}
-
-export function isOpenForVoting(status = '') {
-  const normalized = String(status || '').toLowerCase();
-  return normalized === 'open' || normalized === 'vote';
 }
 
 function compareByDeadline(left, right) {

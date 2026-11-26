@@ -11,6 +11,7 @@ import { createNotification, createNotificationWithOutbound } from '../../messag
 import { persistDiscussions, persistPetitions, persistVotes } from '../../../infra/persistence/storage.js';
 import { countSignatures, getQuorumAdvanceStage, hasSigned, signPetition } from '../signatures.js';
 import { buildFreezeSnapshot } from '../lifecycle.js';
+import { DAY_MS, hasProposalVotingEnded, isProposalVotingOpen, isVotingStage, scheduledVoteCutoff } from '../voteTiming.js';
 import { canReadProposal, proposalBrowseHref, proposalHref, proposalNoteHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
 import { canReviewFactCheck, recordFactCheckReview } from '../factChecks.js';
 import { renderFactCheckQueue } from './factCheckView.js';
@@ -41,6 +42,7 @@ import { canonicalizeTopicKey } from '../../topics/topicMatch.js';
 import {
   DELEGATED_CHOICE,
   buildDelegatedBallot,
+  effectiveDelegateDeadline,
   getDelegateVoteWindowDays,
   listOwnersFollowingDelegate,
 } from '../../delegation/delegatedBallots.js';
@@ -598,7 +600,8 @@ export async function castVote({ req, res, state }) {
 
   const exists = requirePetitionAction(res, state, person, petitionId);
   if (!exists) return;
-  if (!isVotingStage(exists.status)) {
+  const now = Date.now();
+  if (!isProposalVotingOpen(exists, now)) {
     return sendJson(res, 400, { error: 'petition_closed', message: 'Proposal not open for votes.' });
   }
 
@@ -609,6 +612,7 @@ export async function castVote({ req, res, state }) {
   // until they vote. `delegate` records who holds it and by when, so the tally can resolve it
   // through their vote (transitively) instead of silently counting it as an abstention.
   let delegateBallot = null;
+  const voteCutoff = scheduledVoteCutoff(exists);
   if (!choice || choice === 'auto') {
     const delegation = resolveDelegation(person, exists.topic, state, {
       notify: (notification) => createNotification(state, notification),
@@ -627,6 +631,7 @@ export async function castVote({ req, res, state }) {
         via: delegation.via || 'direct',
         topic: delegation.matchedTopic || exists.topic,
         windowDays: getDelegateVoteWindowDays(state),
+        now,
       });
       choice = DELEGATED_CHOICE;
     } else {
@@ -648,12 +653,12 @@ export async function castVote({ req, res, state }) {
   // ballot it resolves no longer looks like it was ever waiting.
   const followers = delegateBallot
     ? []
-    : listOwnersFollowingDelegate(state, { petitionId, delegateHash: authorHash });
+    : listOwnersFollowingDelegate(state, { petitionId, delegateHash: authorHash, now });
   const vote = {
     petitionId,
     authorHash,
     choice,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
   };
   if (delegateBallot) {
     vote.delegate = delegateBallot;
@@ -680,13 +685,15 @@ export async function castVote({ req, res, state }) {
       envelope: vote.envelope,
     },
   });
+  const delegateDeadline = delegateBallot ? effectiveDelegateDeadline(delegateBallot.deadline, voteCutoff) : null;
+  const overrideUntil = voteCutoff === null ? 'any time' : 'before voting closes';
   if (person?.pidHash) {
     await createNotification(state, {
       type: 'vote_recorded',
       recipientHash: person.pidHash,
       petitionId,
       message: delegateBallot
-        ? `Ballot on "${exists.title}" delegated to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateBallot.deadline)}. Vote yourself any time to override.`
+        ? `Ballot on "${exists.title}" delegated to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateDeadline)}. Vote yourself ${overrideUntil} to override.`
         : `Vote recorded for petition "${exists.title}" with choice "${choice}".`,
       expiresAt: null,
     });
@@ -698,7 +705,7 @@ export async function castVote({ req, res, state }) {
       type: 'delegated_ballot_received',
       recipientHash: delegateBallot.hash,
       petitionId,
-      message: `A member delegated their vote on "${exists.title}" to you${describeBallotDeadline(delegateBallot.deadline)}.`,
+      message: `A member delegated their vote on "${exists.title}" to you${describeBallotDeadline(delegateDeadline)}.`,
       expiresAt: null,
     });
   }
@@ -864,6 +871,13 @@ export async function updatePetitionStatus({ req, res, state }) {
   const wasVoting = isVotingStage(petition.status);
   const willVote = isVotingStage(status);
   const willClose = status === 'closed';
+  const now = Date.now();
+  if (wasVoting && !isProposalVotingOpen(petition, now)) {
+    return sendJson(res, 409, {
+      error: 'scheduled_vote_ended',
+      message: 'The voting deadline has passed. Refresh after the scheduled close is recorded.',
+    });
+  }
   if (willVote && !wasVoting) {
     const confirmed = parseBoolean(body.confirmFreeze, false);
     if (!confirmed) {
@@ -872,7 +886,24 @@ export async function updatePetitionStatus({ req, res, state }) {
         message: 'Confirm the draft freeze before opening voting.',
       });
     }
+    const schedule = parseBoolean(body.scheduleClose, false);
+    const { voteWindowDays } = getGovernanceSettings(state);
+    if (schedule && (!voteWindowDays || !isModuleEnabled(state, 'votes'))) {
+      return sendJson(res, 400, {
+        error: 'vote_schedule_unavailable',
+        message: 'Scheduling requires the Votes module and a vote window greater than zero.',
+      });
+    }
+    if (schedule && body.scheduleWindowDays !== undefined && Number(body.scheduleWindowDays) !== voteWindowDays) {
+      return sendJson(res, 409, {
+        error: 'vote_schedule_changed',
+        message: 'The vote window changed. Reload the proposal and review the new window before opening voting.',
+      });
+    }
     petition.freeze = buildFreezeSnapshot(petition, person);
+    petition.scheduledCloseAt = schedule
+      ? new Date(Date.parse(petition.freeze.frozenAt) + voteWindowDays * DAY_MS).toISOString()
+      : null;
   } else if (!willVote && !willClose && wasVoting) {
     petition.freeze = null;
   } else if (willVote && !petition.freeze) {
@@ -881,11 +912,12 @@ export async function updatePetitionStatus({ req, res, state }) {
   // Closing records when and by whom, so the Ballot can say when voting ended.
   // Any other stage clears it: a reopened vote has not closed yet.
   if (willClose && petition.status !== 'closed') {
-    petition.closedAt = new Date().toISOString();
+    petition.closedAt = new Date(now).toISOString();
     petition.closedBy = person?.pidHash || 'anonymous';
   } else if (!willClose) {
     petition.closedAt = null;
     petition.closedBy = null;
+    if (!willVote) petition.scheduledCloseAt = null;
   }
   // Discussion records when it opened, so the workspace can measure the
   // constitution's discussion window. Returning to draft clears it.
@@ -901,11 +933,13 @@ export async function updatePetitionStatus({ req, res, state }) {
     type: 'petition_status',
     actorHash: person?.pidHash || 'anonymous',
     petitionId,
+    providerLocal: Boolean(petition.groupId && scheduledVoteCutoff(petition) !== null),
     payload: {
       status,
       quorum,
       freezeRevisionId: petition.freeze?.revisionId || null,
       frozenAt: petition.freeze?.frozenAt || null,
+      ...(petition.scheduledCloseAt ? { scheduledCloseAt: petition.scheduledCloseAt } : {}),
     },
   });
 
@@ -967,7 +1001,7 @@ export async function postPetitionComment({ req, res, state }) {
   }
   const petition = requirePetitionAction(res, state, person, petitionId);
   if (!petition) return;
-  if (petition.status === 'closed') {
+  if (hasProposalVotingEnded(petition)) {
     return sendJson(res, 400, { error: 'petition_closed', message: 'Discussion closed for this proposal.' });
   }
   const resolvedArgumentParent = argumentParentId
@@ -982,6 +1016,9 @@ export async function postPetitionComment({ req, res, state }) {
     const fallback = await ensureTopicPath(state, petition.topic || 'general', { source: 'petition' });
     topicId = fallback.topic?.id || null;
     topicPath = fallback.path?.length ? fallback.path.map((entry) => entry.label) : topicPath;
+  }
+  if (hasProposalVotingEnded(petition)) {
+    return sendJson(res, 400, { error: 'petition_closed', message: 'Discussion closed for this proposal.' });
   }
   const entry = {
     id: randomUUID(),
@@ -1087,11 +1124,6 @@ function buildPetitionLookup(petitions = []) {
   return map;
 }
 
-function isVotingStage(status = '') {
-  const normalized = String(status || '').toLowerCase();
-  return normalized === 'open' || normalized === 'vote';
-}
-
 function getQuorumAdvanceLabel(state) {
   const stage = getQuorumAdvanceStage(state);
   return stage === 'vote' ? 'vote' : 'discussion';
@@ -1143,6 +1175,7 @@ function normalizeStageFilter(value) {
 }
 
 function filterProposalCollection(petitions, state, { stage, q, topic }) {
+  const now = Date.now();
   const search = q.toLowerCase();
   const selectedTopic = canonicalizeTopicKey(topic);
   const topics = new Map();
@@ -1153,7 +1186,8 @@ function filterProposalCollection(petitions, state, { stage, q, topic }) {
     const paths = parts.map((_, i) => parts.slice(0, i + 1).join(' / '));
     const keys = paths.map(canonicalizeTopicKey);
     paths.forEach((path, i) => topics.set(keys[i], path));
-    if (stage && normalizeStageFilter(proposal.status) !== stage) return false;
+    const proposalStage = hasProposalVotingEnded(proposal, now) ? 'closed' : normalizeStageFilter(proposal.status);
+    if (stage && proposalStage !== stage) return false;
     if (selectedTopic && !keys.includes(selectedTopic)) return false;
     return !search || [
       proposal.title, proposal.summary, proposal.body, breadcrumb,

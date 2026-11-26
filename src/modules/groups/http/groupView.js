@@ -281,7 +281,7 @@ function describeActivity(event, group, state, browse) {
     case 'proposal_created': return `${actor || 'A member'} drafted ${link}`;
     case 'proposal_discussion_opened': return `${link} opened for discussion`;
     case 'proposal_voting_opened': return `Voting opened on ${link}`;
-    case 'proposal_voting_closed': return `Voting closed on ${link}${by}`;
+    case 'proposal_voting_closed': return `Voting closed on ${link}${event.scheduled ? ' as scheduled' : by}`;
     case 'moved_up': return `${link} moved up to ${escapeHtml(event.targetName || 'the Circle')}${by}`;
     case 'moved_in': return `${link} moved in from ${escapeHtml(event.sourceName || 'a branch')}${by}`;
     case 'promotion_requested': return `${actor || 'A member'} asked to move ${link} up to ${escapeHtml(event.targetName || 'the next level')}`;

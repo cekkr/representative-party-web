@@ -1177,7 +1177,7 @@ test('UI notifications surface mentions and persist preferences', { timeout: 600
   assert.equal(new URL(page.url()).pathname, '/notifications');
 });
 
-test('UI petition revisions and freeze state update', { timeout: 60000 }, async (t) => {
+test('UI petition revisions and scheduled freeze state update', { timeout: 60000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });
   t.after(async () => server.stop());
@@ -1240,15 +1240,29 @@ test('UI petition revisions and freeze state update', { timeout: 60000 }, async 
   await statusSelect.select('vote');
   const confirmFreeze = await statusForm.$('input[name="confirmFreeze"]');
   await confirmFreeze.click();
+  await moderatorPage.keyboard.press('Tab');
+  assert.equal(await moderatorPage.evaluate(() => document.activeElement.name), 'scheduleClose');
+  await moderatorPage.keyboard.press('Space');
   const applyButton = await statusForm.$('button[type="submit"]');
   await applyButton.click();
   await moderatorPage.waitForFunction(() => document.body.textContent.includes('Frozen proposal text'));
   await moderatorPage.waitForSelector('nav[aria-label="Proposal sections"] [aria-current="page"][href*="view=ballot"]');
+  assert.match(await moderatorPage.$eval('.ballot-timing', (node) => node.textContent), /UTC\. Voting closes automatically/);
   assert.equal(await moderatorPage.$('form[action="/petitions/update"]'), null);
   await moderatorPage.click('a[href*="view=history#revision-"]');
   await moderatorPage.waitForSelector('nav[aria-label="Proposal sections"] [aria-current="page"][href*="view=history"]');
   const focused = await moderatorPage.evaluate(() => document.activeElement?.textContent);
   assert.match(focused, /Revision used for the ballot/);
+
+  await moderatorPage.setJavaScriptEnabled(false);
+  await moderatorPage.goto(draft.url, { waitUntil: 'load' });
+  await moderatorPage.select('form[action="/petitions/status"] select[name="status"]', 'closed');
+  await Promise.all([
+    moderatorPage.waitForNavigation({ waitUntil: 'load' }),
+    moderatorPage.click('form[action="/petitions/status"] button[type="submit"]'),
+  ]);
+  assert.match(await moderatorPage.$eval('.ballot-timing', (node) => node.textContent), /Voting closed.* by @/);
+  assert.equal(await moderatorPage.$('#proposal-vote'), null);
 });
 
 test('UI groups open focused views after enhanced creation and ordinary HTML membership changes', { timeout: 60000 }, async (t) => {
