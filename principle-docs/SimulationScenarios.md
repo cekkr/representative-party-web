@@ -1021,9 +1021,8 @@ safeguard · constraint · observer.
 ## B.3 The cases
 
 Four cases, one per voice type and one per visibility level — the matrix the
-interface claims to support. These map onto `ORGANIZATION_TEMPLATE_CASES` in
-`src/modules/organization/organizationTemplate.js`, field for field, and are
-intended to **replace** the current care-cooperative placeholders. Each carries
+interface claims to support. These are the four entries in
+`src/modules/organization/previewCases.js`. Each has a preview URL and carries
 its realtà di riferimento.
 
 ### B-1 `boarding-pronto-soccorso` — Fundamental need — Role-visible
@@ -1345,9 +1344,9 @@ be written:
   replayable content today. Each toggle and message is a separate trace event.
 - **[drive]** — the attributed discussion case path at `/organization`
   (**B2.3**, **B2.4**) with case search and durable review dates.
-- **[fixture]** — `/organization?view=preview` renders the illustrative inbox
-  and layers from `ORGANIZATION_TEMPLATE_CASES`. Replacing the older examples
-  with **B-1…B-4** remains on the preview backlog.
+- **[fixture]** — `/organization?view=preview` renders **B-1…B-4** with links
+  for each case and selected layer. The pressure view shows B-1's aggregate
+  components, and the organizational mirror compares its two flows.
 - **[design]** — inbound email promotion, timed outbound response boundaries,
   protected relay, commitments, authority grants, funds records, mediation,
   and impact reviews.

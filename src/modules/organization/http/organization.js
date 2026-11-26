@@ -1,5 +1,4 @@
 import { getPerson } from '../../identity/person.js';
-import { getEffectivePolicy } from '../../circle/policy.js';
 import { isModuleEnabled, resolveModuleSettings } from '../../circle/modules.js';
 import { canAdministerProvider } from '../../identity/privileges.js';
 import { logTransaction } from '../../transactions/registry.js';
@@ -14,13 +13,14 @@ import { acknowledgeCase, canWorkWithCases, promoteCase } from '../cases.js';
 import { buildCaseView } from '../caseView.js';
 import {
   ORGANIZATION_LAYER_DEFINITIONS,
-  ORGANIZATION_TEMPLATE_CASES,
-  renderLayerPanels,
+  renderLayerPanel,
   renderLayerReadiness,
-  renderLayerTabs,
+  renderLayerLinks,
   renderOperatingSteps,
   renderPressureInbox,
+  renderPreviewFlows,
 } from '../organizationTemplate.js';
+import { findOrganizationPreviewCase, ORGANIZATION_TEMPLATE_CASES } from '../previewCases.js';
 
 export async function renderCoordination({ req, res, state, wantsPartial, url }) {
   if (!isModuleEnabled(state, 'coordination')) {
@@ -29,8 +29,9 @@ export async function renderCoordination({ req, res, state, wantsPartial, url })
 
   const person = getPerson(req, state);
   const query = url.searchParams;
-  if (query.get('view') === 'preview' || ORGANIZATION_TEMPLATE_CASES.some((entry) => entry.id === query.get('case'))) {
-    return renderCoordinationPreview({ res, state, wantsPartial, person, query });
+  const previewCase = findOrganizationPreviewCase(query.get('case'));
+  if (query.get('view') === 'preview' || previewCase) {
+    return renderCoordinationPreview({ res, state, wantsPartial, person, query, previewCase });
   }
   return renderLiveCases({ res, state, wantsPartial, person, query });
 }
@@ -104,15 +105,14 @@ async function renderLiveCases({ res, state, wantsPartial, person, query, draft,
   return sendHtml(res, html, { 'Cache-Control': 'private, no-store' }, status);
 }
 
-async function renderCoordinationPreview({ res, state, wantsPartial, person, query }) {
-  const effective = getEffectivePolicy(state);
+async function renderCoordinationPreview({ res, state, wantsPartial, person, query, previewCase }) {
   const modules = resolveModuleSettings(state);
-  const selectedId = query.get('case');
-  const selected = ORGANIZATION_TEMPLATE_CASES.find((entry) => entry.id === selectedId) || ORGANIZATION_TEMPLATE_CASES[0];
+  const boardingCase = ORGANIZATION_TEMPLATE_CASES[0];
+  const selected = previewCase || boardingCase;
+  const layer = ORGANIZATION_LAYER_DEFINITIONS.find((entry) => entry.key === query.get('layer')) || ORGANIZATION_LAYER_DEFINITIONS[0];
   const canConfigure = canAdministerProvider(person, state);
   const optionalLayers = ORGANIZATION_LAYER_DEFINITIONS.slice(1);
   const enabledOptionalLayers = optionalLayers.filter((layer) => modules[layer.moduleKey] !== false).length;
-  const pressureAnalyticsEnabled = modules.pressureAnalytics !== false;
 
   const html = await renderPage(
     'coordination',
@@ -121,33 +121,21 @@ async function renderCoordinationPreview({ res, state, wantsPartial, person, que
       person,
       personHandle: resolvePersonHandle(person),
       roleLabel: person?.role || 'guest',
-      organizationName: effective.circleName || 'Organization',
-      pressureInbox: renderPressureInbox(ORGANIZATION_TEMPLATE_CASES, selected.id),
+      previewCaseCount: ORGANIZATION_TEMPLATE_CASES.length,
+      pressureInbox: renderPressureInbox(ORGANIZATION_TEMPLATE_CASES, selected.id, layer.key),
       selectedTitle: selected.title,
       selectedStatus: selected.status,
-      selectedDue: selected.due,
-      selectedIntensity: selected.intensity,
-      selectedIntensityTone: selected.intensityTone,
-      selectedIntensityValue: selected.intensityValue,
       selectedDependency: selected.dependency,
       selectedVoiceType: selected.voiceType,
       selectedVisibility: selected.visibility,
-      selectedPressureType: selected.pressureType,
-      selectedPressureState: selected.pressureState,
-      selectedTemperature: selected.temperature,
-      selectedTrend: selected.trend,
       selectedScope: selected.scope,
-      layerTabs: renderLayerTabs(modules),
-      layerPanels: renderLayerPanels(selected, modules, { canConfigure }),
+      layerLinks: renderLayerLinks(selected.id, layer, modules),
+      layerPanel: renderLayerPanel(selected, layer, modules, { canConfigure }),
+      boardingFlows: renderPreviewFlows(boardingCase),
       layerReadiness: renderLayerReadiness(modules),
       operatingSteps: renderOperatingSteps(modules),
       enabledLayerCount: enabledOptionalLayers,
       optionalLayerCount: optionalLayers.length,
-      pressureMapStatus: 'Template preview',
-      pressureMapStatusClass: 'ghost',
-      pressureMapNote: pressureAnalyticsEnabled
-        ? 'The pressure-dynamics module is enabled. The values below are illustrative.'
-        : 'The pressure-dynamics module is off. This illustrative map does not analyze live staff activity.',
       configureAction: canConfigure
         ? '<a class="ghost" href="/admin#modules" data-partial>Configure modules</a>'
         : '<span class="muted small">Module activation is controlled by the organization administrator.</span>',

@@ -9,11 +9,13 @@ export async function notifySocialParticipants(state, { post, author, targetSess
   const recipients = new Map();
   const snippetSource = (post.content || post.reshare?.content || '').slice(0, SNIPPET_LENGTH);
   const snippet = snippetSource || '';
+  const sender = author?.handle ? `@${author.handle}` : 'another member';
 
   if (post.visibility === 'direct' && targetSession?.pidHash) {
     recipients.set(targetSession.pidHash, {
       type: 'social_direct',
       message: `Direct message from ${author?.handle || 'someone'}: ${snippet}`,
+      inboxMessage: `Sent by ${sender}.`,
       sessionId: targetSession.id,
       handle: targetSession.handle,
     });
@@ -22,11 +24,12 @@ export async function notifySocialParticipants(state, { post, author, targetSess
   const mentions = Array.isArray(post.mentions) ? post.mentions : extractMentions(post.content || '');
   for (const handle of mentions) {
     const session = findSessionByHandle(state, handle);
-    if (!session || session.pidHash === author?.pidHash) continue;
+    if (!session || session.pidHash === author?.pidHash || recipients.has(session.pidHash)) continue;
     if (post.visibility === 'direct' && session.pidHash !== targetSession?.pidHash) continue;
     recipients.set(session.pidHash, {
       type: 'social_mention',
       message: `Mention from ${author?.handle || 'someone'}: ${snippet}`,
+      inboxMessage: `Mentioned by ${sender}.`,
       sessionId: session.id,
       handle: session.handle,
     });
@@ -38,6 +41,7 @@ export async function notifySocialParticipants(state, { post, author, targetSess
       recipients.set(session.pidHash, {
         type: 'social_reshare',
         message: `Reshare by ${author?.handle || 'someone'}: ${snippet}`,
+        inboxMessage: `Shared by ${sender}.`,
         sessionId: session.id,
         handle: session.handle,
       });
@@ -50,6 +54,7 @@ export async function notifySocialParticipants(state, { post, author, targetSess
       recipientHash,
       socialPostId: post.id,
       message: payload.message,
+      inboxMessage: payload.inboxMessage,
     }, { sessionId: payload.sessionId, handle: payload.handle });
   }
 }

@@ -384,11 +384,15 @@ Organization workspace preview heading. A Preview label, the line
 “Illustrative data — nothing here is saved”, and an Open the live case queue
 action sit in that persistent header, outside the optional panels, so hiding
 sections cannot make the preview look live.
+The preview uses the four fictional ASL Val Sereno cases. Case and layer links
+work in ordinary HTML and keep the selection in the address. The weekend
+boarding case compares formal reporting with observed working flow and shows
+aggregate pressure components. The protected example uses its case identity
+and the protection view directs whistleblowing reports to dedicated channels.
 
 **Target.** Give governance proposals their own focused record view when member ratification
 lands. Give the organization case a dedicated record URL with history beyond
-acknowledgement as the lazy layer stores arrive. Replace the preview's
-illustrative cases with Scenario B examples.
+acknowledgement as the lazy layer stores arrive.
 
 ### Settings and task pages
 
@@ -550,14 +554,12 @@ gate as a focused read. Group creation and delegate changes open the group's
 Overview or Decisions. An unread row has an accent edge beside its Unread
 text. Delegation queues use the same access gate and link to the exact Ballot.
 Mentions, direct messages, reshares, and media view requests open the focused
-Social update through the same audience gate. Each readable row has a scope
-line: the record (proposal title, contribution excerpt, or group name), then its
-lane (Whole Circle, or the group with Public or Members-only lane) and topic.
-A group names its parent branch or reads Top-level group. A Social update says
-Public update or Direct message. The name is left out when the stored message
-already quotes it. A withheld source has no scope line.
-**Target.** Extend source-derived titles to the remaining alert producers so
-each row can lead with the record name.
+Social update through the same audience gate. Each readable row leads with a
+linked headline from the current source, followed by the event, unread state,
+time, and available context. The context line shows the lane and topic, a
+group's branch lineage, or the Social audience. New notices keep event details
+in compact copy, while older ones retain their stored message. A withheld
+source leaves the event as the headline.
 [Activity row reference](thirds/citizenos-fe/src/app/shared/components/activity/activity.component.html) ·
 [Notification controller](src/modules/notifications/http/notifications.js)
 
@@ -636,10 +638,10 @@ starting point for implementation.
 | [Delegation](src/modules/delegation/templates/delegation.html) `/delegation` | Overview, incoming and personal ballot rows with topic, holder or owner, deadline and scoped Ballot links, plus preferences, effective chains, and recommendations. Set, clear, and renew report their outcome above the panels; an unknown delegate keeps the typed handle. | Refine topic labels and place recommendations and chain explanations in supporting sections. |
 | [People](src/modules/delegates/templates) `/delegates` | Search-led, paginated collection of person cards. Profile record header with one Delegate or Edit action, Overview, Delegations, Votes, Activity, and Endorsements views, and a Details rail. Overview and Endorsements show closed group election results with direct links. Back to results keeps the search and page. Activity links to recent readable proposals and Discussion conversations and replies. | Extend activity to other sources once their records have scope-aware links. |
 | [Governance](src/modules/governance/templates/governance.html) `/governance` | Heading with Propose action, current-rule grid, proposals with Current rule and Proposed values, attributed decisions with Before and After values, and propose rail with an outcome notice and the shared alert summary. | A focused change record once members ratify changes. |
-| [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with a record, lane, and topic line, unread text and edge, and gated record links. Discussion replies and proposal comments open the exact note with context from its readable source. Mark all read and preferences remain available. | Derive titles from the readable source for the remaining alert types. |
+| [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with linked headlines from readable sources, scope, event, time, and explicit unread state. Discussion replies and proposal comments open the exact note. Mark all read and preferences remain available. | Keep the same read checks for new alert sources. |
 | [Profile](src/modules/profile/templates/profile.html) `/profile` | Identity header with one action, section links, labelled Public handle, Provider-local fields, and Interface defaults sections with inline status and field errors, and a Session rail. | Optional provider-profile sync across devices. |
 | [Organization cases](src/modules/organization/templates/organization-cases.html) `/organization` | Cases heading, case record header, original message with evidence, acknowledgement form or ordered history, and the searchable queue in the rail. | Case history beyond acknowledgement as layer stores arrive. Retain provider-local scope. |
-| [Organization preview](src/modules/organization/templates/coordination.html) `/organization?view=preview` | Persistent preview header with backlink, Preview label, and live-queue action, then the illustrative inbox, pressure map, and operating map. | Scenario B examples in place of the generic illustrative cases. |
+| [Organization preview](src/modules/organization/templates/coordination.html) `/organization?view=preview` | Persistent preview label and link to live cases. Four separate ASL Val Sereno examples with case and layer links. The boarding preview compares working flows and describes aggregate pressure without a score. | Connect representations to live cases as their layer stores ship. |
 | [Admin](src/modules/admin/templates/admin.html) `/admin` | Page heading with audit export, grouped index of the 20 anchored sections, forms that return to their section, and section-local notices whose tone follows each handler's outcome. Extensions posts as an ordinary form and returns to its section. The inactive Composer entry sits in the page flow on phones. | Composer palette operations once variants settle. |
 | [Wallet handoff and result](src/modules/auth/templates) | Focused task pages: numbered steps, wallet link before QR, hash-only guarantee, refresh and restart recovery, a result page that leads to Choose your handle, and a recovery page for failed callbacks. | Wallet-not-installed guidance once the verifier reports it. |
 
@@ -682,12 +684,12 @@ keys have historical names, while their labels identify the content.
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
 | Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
 | Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Fact-check controls live on their notes, and the scheduling option lives with the moderation form in `petition-overview`. Both use the `petitions` page key. |
-| Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox`, `pressure-map`, `operating-map`. |
+| Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox` (case and layer links), `pressure-map` (boarding flow comparison), `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
 | Groups | Browse `groups-list` (search, results, and pager), `groups-categories`, `groups-create`. Workspace `group-overview` (includes the Recent activity preview), `group-members`, `group-decisions`, `group-activity` (includes the manager-only Settings changes filter), `group-settings`. All use the `groups` page key. Lineage, identity, membership, and section links stay outside optional panels. |
 | Governance | `governance-overview` (current rules), `governance-proposals` (open changes and decisions), `governance-propose`. The heading and section links stay visible. |
-| Notifications | `notifications-inbox`, `notifications-preferences` (controller-rendered) |
+| Notifications | `notifications-inbox` (linked source headlines), `notifications-preferences` (controller-rendered) |
 | Profile | `profile-interface` (Public handle), `profile-summary` (Provider-local fields), `profile-fields` (Interface defaults). The record header, section links, and Session rail stay outside optional panels. |
 | Admin | The heading and grouped index sit outside the panels. `circle-settings`, `governance-settings`, `modules`, `composer`, `rate-limits`, `social-media`, `upload-cleanup`, `structure-manager`, `provider-profiles`, `topic-gardener-review`, `federation-gossip`, `provider-blind`, `admin-audit`, `ops-metrics`, `metrics-retention`, `admin-transactions`, `outbound-delivery`, `transaction-summaries`, `extensions`, `session-overrides` |
 | Auth/core task panels | `auth-eudi`, `verification-complete`, `error-message`, `module-disabled`, `admin-required`. These panels sit outside member Sections. |
@@ -1026,6 +1028,24 @@ restart, refused local and gossip votes, and audit recovery. At the cutoff, an
 unresolved delegated ballot becomes an abstention and leaves the delegate's queue.
 [Scenario A driver](scripts/party-journeys.js) ·
 [Ballot tests](tests/ballot-timing.test.js) ·
+[Browser suite](tests/ui.test.js)
+
+### Inbox headlines and ASL preview verification
+
+Scenario A opens proposal and Discussion replies from their linked inbox
+headlines. HTTP regressions check the current title after a proposal edit,
+members-only lane withholding, public and direct Social audiences, and the
+linked source on group and contribution alerts. The browser test activates a
+headline by keyboard and focuses the exact note.
+
+A separate Scenario B deployment checks the four preview examples, an older
+case link, the selected layer, the boarding components, and the protected
+case identity. The browser test selects the oncology case and its Funds
+view with JavaScript off, then switches to Protection with enhancement and
+checks focus. The inbox and preview were checked in both themes at 1440 × 900,
+800 × 600, 390 × 700, and 320 × 600 with large text and reduced motion.
+[Inbox regression](tests/notification-labels.test.js) ·
+[Preview regression](tests/organization-template.test.js) ·
 [Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes

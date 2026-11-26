@@ -888,7 +888,7 @@ async function journeyProposal(browser) {
     await expectText(marco, 'Builds on “Regional competence”', 'the reply stays with the claim');
     await visit(sofia, '/notifications');
     await expectText(sofia, 'Reply to your proposal note', 'Sofia is notified about the reply to her claim');
-    await clickText(sofia, '.notification-row a[href*="#proposal-note-"]', 'Open note');
+    await clickText(sofia, '.notification-title a[href*="#proposal-note-"]', 'Conditional intramoenia');
     const note = await sofia.$eval(':focus', (element) => ({ id: element.id, text: element.textContent }));
     if (note.id.startsWith('proposal-note-') && note.text.includes('existing national platform')) ok('the alert opens Marco’s exact reply');
     else record('the proposal alert did not focus Marco’s reply');
@@ -941,7 +941,7 @@ async function journeyProposal(browser) {
   await expectText(reviewer, 'Fact check reviewed', 'the moderation queue opens the request and records a review');
   await visit(valentina, '/notifications');
   await expectText(valentina, 'Fact-check request reviewed', 'Valentina is notified when her request is reviewed');
-  await clickText(valentina, '.notification-row:first-child a', 'Open note');
+  await clickText(valentina, '.notification-row:first-child .notification-title a', 'Conditional intramoenia');
   await expectText(valentina, reviewText, 'the requester opens the attributed review and evidence');
 
   await openProposal(giulia, petitionId, 'discussion');
@@ -1421,7 +1421,7 @@ async function journeyGroupLane(browser, ids) {
   await expectText(tommaso, replyText, 'a branch member replies in the focused conversation');
   await visit(nadia, '/notifications');
   await expectText(nadia, 'Reply to your contribution', 'the author receives a branch reply alert');
-  await clickText(nadia, '.notification-row a[href*="#discussion-reply-"]', 'Open reply');
+  await clickText(nadia, '.notification-title a[href*="#discussion-reply-"]', 'Branch working note');
   await expectText(nadia, replyText, 'the alert opens the reply in its branch conversation');
   await visit(tommaso, `/discussion?group=${branchId}`);
   await typeInto(

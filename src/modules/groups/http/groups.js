@@ -355,7 +355,6 @@ export async function createOrJoinGroup({ req, res, state, url }) {
     type: 'group_created',
     recipientHash: person?.pidHash || 'broadcast',
     groupId: group.id,
-    message: `Group "${group.name}" created.`,
   });
   await logTransaction(state, {
     type: 'group_create',

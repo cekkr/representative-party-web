@@ -15,6 +15,7 @@ export async function createNotification(state, notification) {
     groupId: notification.groupId || null,
     socialPostId: notification.socialPostId || null,
     message: notification.message || '',
+    ...(typeof notification.inboxMessage === 'string' ? { inboxMessage: notification.inboxMessage } : {}),
     expiresAt: notification.expiresAt || null,
     createdAt: new Date().toISOString(),
     read: false,

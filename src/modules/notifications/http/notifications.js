@@ -88,7 +88,9 @@ const NOTIFICATION_TYPE_LABELS = {
   petition_status: 'Proposal status changed',
   social_follow: 'New follower',
   social_unfollow: 'Unfollowed',
+  social_direct: 'Direct message received',
   social_mention: 'You were mentioned',
+  social_reshare: 'Your update was shared',
   social_media_block: 'Media blocked',
   social_media_report: 'Media reported',
   social_media_upload: 'Media uploaded',
@@ -105,6 +107,7 @@ const NOTIFICATION_TYPE_LABELS = {
   promotion_approved: 'Your promotion request was approved',
   promotion_declined: 'Your promotion request was declined',
   petition_promoted: 'Proposal moved up a level',
+  quorum_reached: 'Proposal reached quorum',
 };
 
 // Human-readable label for a notification event type, with a Title Case fallback so new
@@ -124,9 +127,8 @@ export function humanizeNotificationType(type = '') {
 // read of that record uses. A source the viewer can no longer open keeps the
 // event readable but withholds its message details, scope, and link.
 //
-// `context` names the record and where it lives (title, lane, topic) so a row
-// says which proposal or group it is about before the member opens it. It is
-// built only from a source that passed the gate.
+// The headline and scope come from the current readable source, including
+// when it has been renamed or moved since the alert was created.
 function resolveNotificationSource(event, state, person, proposals, notes) {
   if (event.petitionId) {
     const proposal = proposals.get(event.petitionId);
@@ -135,9 +137,8 @@ function resolveNotificationSource(event, state, person, proposals, notes) {
     const view = /comment|mention/.test(event.type) ? 'discussion' : /ballot|^vote/.test(event.type) ? 'ballot' : 'overview';
     return {
       href: event.noteId ? proposalNoteHref(proposal, event.noteId) : proposalHref(proposal, { view }),
-      label: event.noteId ? 'Open note' : 'Open proposal',
+      title: proposal.title || 'Proposal',
       context: [
-        quoteTitle(proposal.title),
         describeLaneScope(resolveProposalScope(state, person, proposal)),
         resolveTopicBreadcrumb(proposal, state),
       ],
@@ -149,9 +150,8 @@ function resolveNotificationSource(event, state, person, proposals, notes) {
     if (event.noteId && !isDiscussionReplyTo(notes.get(event.noteId), record.entry.id)) return { hidden: true, noun: 'reply' };
     return {
       href: discussionHref({ groupId: record.scope.groupId, post: record.entry.id, reply: event.noteId }),
-      label: event.noteId ? 'Open reply' : 'Open contribution',
+      title: excerpt(record.entry.content, 72) || 'Discussion contribution',
       context: [
-        quoteTitle(excerpt(record.entry.content, 72)),
         describeLaneScope(record.scope),
         resolveTopicBreadcrumb(record.entry, state),
       ],
@@ -164,20 +164,18 @@ function resolveNotificationSource(event, state, person, proposals, notes) {
     const lineage = formatGroupLineage(state, group);
     return {
       href: groupHref(group.id, view),
-      label: 'Open group',
-      context: [group.name || 'Group', lineage ? `Branch of ${lineage}` : 'Top-level group'],
+      title: group.name || 'Group',
+      context: [lineage ? `Branch of ${lineage}` : 'Top-level group'],
     };
   }
   if (event.socialPostId) {
     const post = isModuleEnabled(state, 'social') ? findReadableSocialPost(state, person, event.socialPostId) : null;
     if (!post) return { hidden: true, noun: 'update' };
+    const audience = post.visibility === 'direct' ? 'Direct message' : 'Public update';
     return {
       href: socialPostHref(post.id),
-      label: event.type === 'social_direct' ? 'Open conversation' : 'Open update',
-      context: [
-        quoteTitle(excerpt(post.content, 72)),
-        post.visibility === 'direct' ? 'Direct message' : 'Public update',
-      ],
+      title: excerpt(post.content, 72) || (post.reshareOf ? 'Shared update' : 'Media update'),
+      context: [audience],
     };
   }
   return {};
@@ -190,25 +188,6 @@ function excerpt(text, limit) {
   const space = cut.lastIndexOf(' ');
   // Break on a word when one ends reasonably close to the limit.
   return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
-function quoteTitle(text) {
-  const value = String(text || '').trim();
-  return value ? `“${value}”` : '';
-}
-
-// The first part names the record. Older messages already quote it, so it is
-// left out then rather than said twice; the lane and topic still follow.
-function renderNotificationContext(context = [], message = '') {
-  const [named, ...scope] = context;
-  const bare = String(named || '').replace(/^“|”$/g, '').replace(/…$/, '');
-  const parts = [bare && !String(message || '').includes(bare) ? named : '', ...scope].filter(Boolean);
-  if (!parts.length) return '';
-  if (!(bare && parts[0] === named)) {
-    return `<p class="notification-scope muted small">${parts.map(escapeHtml).join(' · ')}</p>`;
-  }
-  const [title, ...rest] = parts;
-  return `<p class="notification-scope muted small"><span class="notification-scope__title">${escapeHtml(title)}</span>${rest.map((part) => ` · ${escapeHtml(part)}`).join('')}</p>`;
 }
 
 function renderNotificationList(list, state, person) {
@@ -231,19 +210,23 @@ function renderNotificationList(list, state, person) {
   }
   const rows = list.map((event) => {
     const source = resolveNotificationSource(event, state, person, proposals, notes);
-    const message = source.hidden ? `The ${source.noun} is unavailable from this inbox.` : event.message;
+    const message = source.hidden ? `The ${source.noun} is unavailable from this inbox.` : event.inboxMessage ?? event.message;
+    const eventLabel = escapeHtml(humanizeNotificationType(event.type));
+    const scope = source.context?.filter(Boolean).map(escapeHtml).join(' · ');
     const createdAt = formatTimestamp(event.createdAt);
     const expiresAt = formatTimestamp(event.expiresAt);
     return `
       <li class="discussion stack notification-row${event.read ? '' : ' notification-row--unread'}">
+        <h3 class="notification-title">${source.href
+          ? `<a href="${escapeHtml(source.href)}" data-partial>${escapeHtml(source.title)}</a>`
+          : eventLabel}</h3>
         <div class="discussion__meta">
-          <strong>${escapeHtml(humanizeNotificationType(event.type))}</strong>
+          ${source.href ? `<span>${eventLabel}</span>` : ''}
           ${event.read ? '' : '<span class="pill">Unread</span>'}
           ${createdAt ? `<time class="muted small" datetime="${escapeHtml(event.createdAt)}">${escapeHtml(createdAt)}</time>` : ''}
         </div>
-        ${source.hidden ? '' : renderNotificationContext(source.context, message)}
-        <p>${escapeHtml(message || '')}</p>
-        ${source.href ? `<a href="${escapeHtml(source.href)}" data-partial>${escapeHtml(source.label)}</a>` : ''}
+        ${scope ? `<p class="notification-scope muted small">${scope}</p>` : ''}
+        ${message ? `<p>${escapeHtml(message)}</p>` : ''}
         ${expiresAt ? `<p class="muted small">Expires ${escapeHtml(expiresAt)}</p>` : ''}
       </li>
     `;

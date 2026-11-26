@@ -198,7 +198,7 @@ Circle/vote/transaction controller → envelope verification and replication pol
 - [`src/modules/forum/`](src/modules/forum/) owns long-form topic threads and comments with evidence links.
   The searchable collection links to `/forum?thread=<id>`. Reply handlers accept visible Forum article ids and return to that article with the originating search and page.
 - [`src/modules/messaging/`](src/modules/messaging/) contains internal notification persistence in [`notifications.js`](src/modules/messaging/notifications.js), contact/preference resolution and delivery logging in [`outbound.js`](src/modules/messaging/outbound.js), and pluggable delivery loading in [`transports.js`](src/modules/messaging/transports.js).
-- [`src/modules/notifications/`](src/modules/notifications/) owns the paginated inbox, read/preferences routes, human-readable event labels, and scope-checked proposal, contribution, group, and Social update destinations. A source the viewer can no longer open keeps the event but withholds its message and link.
+- [`src/modules/notifications/`](src/modules/notifications/) owns the paginated inbox and read/preferences routes. A readable proposal, contribution, group, or Social update supplies the headline and link, and the event label and scope sit beneath it. Check the linked note or reply as well as its parent. When the source is unavailable, withhold the headline, message, scope, and link while retaining the event label and time. For outbound producers, an optional `inboxMessage` can omit the context already shown in the inbox headline. Keep the outbound `message` readable on its own.
 - [`src/modules/social/`](src/modules/social/) owns the non-binding “small talk + info” lane:
   - [`posts.js`](src/modules/social/posts.js) creates/indexes posts, replies, mentions, tags, reshares, feeds, and ActivityPub ids.
   - [`followGraph.js`](src/modules/social/followGraph.js) manages typed `circle`/`interest`/`info`/`alerts` edges.
@@ -209,7 +209,7 @@ Circle/vote/transaction controller → envelope verification and replication pol
 
 ### Organization operations and personalizable structure
 
-- [`src/modules/organization/organizationTemplate.js`](src/modules/organization/organizationTemplate.js) is the current illustrative organization-pressure view model. Its cases document UI contracts; they are not persisted workflow records.
+- [`src/modules/organization/previewCases.js`](src/modules/organization/previewCases.js) holds the four illustrative ASL Val Sereno cases. [`organizationTemplate.js`](src/modules/organization/organizationTemplate.js) renders their layers as GET views with stable case and layer links. Keep the `coordination` page key and existing panel keys. The preview reads fixtures only. Its protected case has no staff or contact mapping, and its pressure example uses aggregate components without a score.
 - [`src/modules/organization/cases.js`](src/modules/organization/cases.js) owns source eligibility, case promotion, and acknowledgement. [`organization.js`](src/modules/organization/http/organization.js) and the [organization templates](src/modules/organization/templates/) serve the case queue at `/organization` and the illustrative layers at `?view=preview`.
 - [`src/modules/structure/structureManager.js`](src/modules/structure/structureManager.js) fixes canonical profile fields and validates versioned provider-local schema/attribute extensions.
 - [`src/modules/profile/`](src/modules/profile/) owns handle, optional provider fields, schema-drift cues, topic preferences, and per-session UI defaults.

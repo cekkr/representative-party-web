@@ -471,7 +471,6 @@ export async function submitPetition({ req, res, state }) {
       type: 'petition_created',
       recipientHash: person.pidHash,
       petitionId: petition.id,
-      message: `Proposal "${title}" drafted. Topic ${topic}.`,
       expiresAt: null,
     });
   }
@@ -693,8 +692,8 @@ export async function castVote({ req, res, state }) {
       recipientHash: person.pidHash,
       petitionId,
       message: delegateBallot
-        ? `Ballot on "${exists.title}" delegated to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateDeadline)}. Vote yourself ${overrideUntil} to override.`
-        : `Vote recorded for petition "${exists.title}" with choice "${choice}".`,
+        ? `You handed your ballot to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateDeadline)}. Vote yourself ${overrideUntil} to override.`
+        : `You voted ${choice}.`,
       expiresAt: null,
     });
   }
@@ -705,7 +704,7 @@ export async function castVote({ req, res, state }) {
       type: 'delegated_ballot_received',
       recipientHash: delegateBallot.hash,
       petitionId,
-      message: `A member delegated their vote on "${exists.title}" to you${describeBallotDeadline(delegateDeadline)}.`,
+      message: delegateDeadline ? `Voting window${describeBallotDeadline(delegateDeadline)}.` : '',
       expiresAt: null,
     });
   }
@@ -718,7 +717,7 @@ export async function castVote({ req, res, state }) {
       type: 'delegated_ballot_resolved',
       recipientHash: follower.ownerHash,
       petitionId,
-      message: `Your delegate @${resolveHandleForHash(state, authorHash)} voted "${choice}" on "${exists.title}". Vote yourself to override.`,
+      message: `@${resolveHandleForHash(state, authorHash)} voted ${choice}. Vote yourself to override.`,
       expiresAt: null,
     });
   }
@@ -773,7 +772,7 @@ export async function promotePetition({ req, res, state }) {
         type: 'promotion_requested',
         recipientHash: hash,
         petitionId,
-        message: `A member asked to move proposal "${entry.title}" up to ${request.targetLabel}.`,
+        message: `A member asked to move this proposal to ${request.targetLabel}.`,
       });
     }
     return redirectToProposal(res, entry, 'overview');
@@ -810,8 +809,8 @@ export async function promotePetition({ req, res, state }) {
         recipientHash: result.request.byHash,
         petitionId,
         message: result.approved
-          ? `Your request to move "${entry.title}" up to ${result.request.targetLabel} was approved.`
-          : `Your request to move "${entry.title}" up was declined${result.request.reason ? `: ${result.request.reason}` : '.'}`,
+          ? `The proposal moved to ${result.request.targetLabel}.`
+          : result.request.reason || '',
       });
     }
     return redirectToProposal(res, entry, 'overview');
@@ -835,7 +834,7 @@ export async function promotePetition({ req, res, state }) {
     type: 'petition_promoted',
     recipientHash: entry.authorHash || 'broadcast',
     petitionId,
-    message: `Proposal "${entry.title}" was moved up to ${decision.targetLabel}.`,
+    message: `Moved to ${decision.targetLabel}.`,
   });
   return redirectToProposal(res, entry, 'overview');
 }

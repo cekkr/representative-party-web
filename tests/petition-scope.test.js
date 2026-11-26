@@ -99,7 +99,8 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   const publicInbox = await outsiderInbox();
   assert.match(publicInbox.text, /Conditional intramoenia/);
   // The inbox derives the title and lane from the readable source, and opens the exact note.
-  assert.match(publicInbox.text, /<span class="notification-scope__title">“Conditional intramoenia”<\/span> · Public Healthcare Circle · Public lane · general/);
+  assert.match(publicInbox.text, /<h3 class="notification-title"><a [^>]+>Conditional intramoenia<\/a><\/h3>/);
+  assert.match(publicInbox.text, /<p class="notification-scope muted small">Public Healthcare Circle · Public lane · general<\/p>/);
   assert.match(publicInbox.text, new RegExp(`group=${groupId}&amp;proposal=${petitionId}&amp;view=discussion#proposal-note-`));
   assert.doesNotMatch(html, /Unauthorized (?:edit|reply)/);
   const open = await write('status', { status: 'open', confirmFreeze: 'on' }, moderator);

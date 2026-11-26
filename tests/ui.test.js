@@ -1157,6 +1157,13 @@ test('UI notifications surface mentions and persist preferences', { timeout: 600
   await setSessionCookie(page, server.baseUrl, authorSession.sessionId);
   await page.goto(`${server.baseUrl}/notifications`, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.body.textContent.includes('Mention in a proposal'));
+  await page.setViewport({ width: 320, height: 600 });
+  const noteAlert = '.notification-title a[href*="#proposal-note-"]';
+  assert.equal(await page.$eval(noteAlert, (link) => link.textContent), 'Notify Petition');
+  await page.focus(noteAlert);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id.startsWith('proposal-note-'));
+  await page.goto(`${server.baseUrl}/notifications`, { waitUntil: 'load' });
 
   const initiallyChecked = await page.$eval('input[name="notifyProposalComments"]', (el) => el.checked);
   assert.equal(initiallyChecked, true);
@@ -1833,6 +1840,24 @@ test('organization case details stay ahead of the queue and fit a phone viewport
   }));
   assert.ok(layout.scrollWidth <= layout.width, 'the case and queue fit the viewport');
   assert.ok(layout.caseTop < layout.queueTop, 'the case precedes its queue');
+
+  await page.setViewport({ width: 320, height: 600 });
+  await page.goto(`${baseUrl}/organization?view=preview`, { waitUntil: 'load' });
+  await page.focus('.pressure-case[href*="case=farmaci-alto-costo"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).hash, '#pressure-focus');
+  await page.focus('#pressure-layers a[href*="layer=funds"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.match(await page.$eval('#pressure-layer-funds', (node) => node.closest('section').textContent), /€2,400,000 remaining annual budget/);
+  assert.equal(await page.$eval('#pressure-layers a[aria-current="page"]', (node) => node.textContent.trim().startsWith('Funds')), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.focus('#pressure-layers a[href*="layer=protection"]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id === 'pressure-layer-protection');
+  assert.equal(new URL(page.url()).searchParams.get('case'), 'farmaci-alto-costo');
 });
 
 test('Discussion search and replies retain their context with or without JavaScript', { timeout: 60000 }, async (t) => {

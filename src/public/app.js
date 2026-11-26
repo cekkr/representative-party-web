@@ -3047,42 +3047,6 @@ function initSocialComposerAutoCollapse() {
   window.__composeAutoCleanup = () => window.removeEventListener('scroll', onScroll);
 }
 
-function activatePressureLayer(layerKey, { focus = false } = {}) {
-  const key = String(layerKey || '').trim();
-  if (!key) return;
-  const tabs = Array.from(document.querySelectorAll('[data-pressure-layer-target]'));
-  const panels = Array.from(document.querySelectorAll('[data-pressure-layer-panel]'));
-  const activeTab = tabs.find((tab) => tab.dataset.pressureLayerTarget === key);
-  const activePanel = panels.find((panel) => panel.dataset.pressureLayerPanel === key);
-  if (!activeTab || !activePanel) return;
-
-  tabs.forEach((tab) => {
-    const active = tab === activeTab;
-    tab.classList.toggle('is-active', active);
-    tab.setAttribute('aria-selected', String(active));
-    tab.tabIndex = active ? 0 : -1;
-  });
-  panels.forEach((panel) => {
-    panel.hidden = panel !== activePanel;
-  });
-  if (focus) {
-    activeTab.focus();
-  }
-}
-
-function initPressureWorkspace() {
-  const hash = window.location.hash || '';
-  const prefix = '#pressure-layer-';
-  if (hash.startsWith(prefix)) {
-    activatePressureLayer(hash.slice(prefix.length));
-    return;
-  }
-  const active = document.querySelector('[data-pressure-layer-target].is-active');
-  if (active) {
-    activatePressureLayer(active.dataset.pressureLayerTarget);
-  }
-}
-
 function isHtmlResponse(response) {
   const type = response.headers.get('content-type') || '';
   return type.includes('text/html');
@@ -3104,7 +3068,6 @@ function isHtmlResponse(response) {
   initVerbosityToggle();
   initComposerTool();
   initSocialComposerAutoCollapse();
-  initPressureWorkspace();
   syncBusyIndicator();
 
   document.addEventListener('click', async (event) => {
@@ -3138,7 +3101,6 @@ function isHtmlResponse(response) {
       initVerbosityToggle();
       initComposerTool();
       initSocialComposerAutoCollapse();
-      initPressureWorkspace();
       syncBusyIndicator();
       const disclosure = document.querySelector('[data-nav-disclosure]');
       if (disclosure) disclosure.open = false;
@@ -3149,17 +3111,6 @@ function isHtmlResponse(response) {
       window.location.href = url;
     } finally {
       setAppBusy(false);
-    }
-  });
-
-  document.addEventListener('click', (event) => {
-    const pressureLayer = event.target.closest('[data-pressure-layer-target]');
-    if (pressureLayer) {
-      event.preventDefault();
-      const key = pressureLayer.dataset.pressureLayerTarget || '';
-      activatePressureLayer(key, { focus: true });
-      window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}#pressure-layer-${key}`);
-      return;
     }
   });
 
@@ -3250,7 +3201,6 @@ function isHtmlResponse(response) {
       initVerbosityToggle();
       initComposerTool();
       initSocialComposerAutoCollapse();
-      initPressureWorkspace();
       syncBusyIndicator();
       focusPageDestination(root, destination);
       triggerDeepLink();
