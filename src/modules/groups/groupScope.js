@@ -1,6 +1,7 @@
 import { findGroupById, isGroupMember } from './groups.js';
 import { getGroupPolicy } from './groupPolicy.js';
 import { evaluateAction } from '../circle/policy.js';
+import { isModuleEnabled } from '../circle/modules.js';
 
 // Group-internal lanes reuse the site's own discussion and petition surfaces rather than
 // duplicating them: an entry simply carries a `groupId`, and these helpers decide what a
@@ -23,6 +24,9 @@ export function readGroupScope(source) {
 // was refused so the surface can say why instead of rendering an empty list.
 export function resolveGroupScope(state, person, groupId, { lane } = {}) {
   if (!groupId) return { ok: true, groupId: SITE_SCOPE, group: null, scoped: false };
+  if (!isModuleEnabled(state, 'groups')) {
+    return { ok: false, error: 'module_disabled', message: 'Group lanes are switched off on this provider.' };
+  }
   const group = findGroupById(state, groupId);
   if (!group) {
     return { ok: false, error: 'group_not_found', message: 'Group not found.' };
@@ -75,11 +79,13 @@ export function matchesGroupScope(entry, groupId) {
 
 // Groups whose internal lane this person may currently read, for lane pickers and nav.
 export function listReadableGroupLanes(state, person, lane) {
+  if (!isModuleEnabled(state, 'groups')) return [];
   return (state?.groups || [])
     .filter((group) => getGroupPolicy(state, group.id).lanes?.[lane])
     .filter((group) => canReadGroupLane(state, person, group));
 }
 
 export function listPostableGroupLanes(state, person, lane) {
+  if (!isModuleEnabled(state, 'groups')) return [];
   return (state?.groups || []).filter((group) => canPostToGroupLane(state, person, group, lane));
 }

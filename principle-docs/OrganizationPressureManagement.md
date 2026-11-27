@@ -215,8 +215,14 @@ consequence
 scope[]
 state
 createdAt / updatedAt / reviewAt
+acknowledgementDueAt (optional UTC instant)
 validationStatus / provenance
 ```
+
+Time to acknowledgement runs from case opening to the attributed receipt.
+The deadline is a fixed UTC instant. It can preserve an earlier promise and
+already be overdue when the case opens. The review date records when to
+revisit the case.
 
 Optional modules attach versioned records by `caseId`:
 

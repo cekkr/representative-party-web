@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { getPerson } from '../../identity/person.js';
+import { findSessionByHash } from '../../identity/sessions.js';
 import { evaluateAction, getCirclePolicyState } from '../../circle/policy.js';
 import { getTopicConfig } from '../../topics/topicGardenerClient.js';
 import { formatTopicList, getTopicPreferences, normalizeTopicKey, storeTopicPreferences } from '../../topics/preferences.js';
@@ -14,7 +15,7 @@ import { readRequestBody } from '../../../shared/utils/request.js';
 import { escapeHtml, parseEvidenceLinks, sanitizeText } from '../../../shared/utils/text.js';
 import { consumeRateLimit, resolveRateLimitActor } from '../../identity/rateLimit.js';
 import { recordRateLimit } from '../../ops/metrics.js';
-import { renderDiscussionList, renderDiscussionPost } from '../../../interfaces/http/views/discussionView.js';
+import { renderDiscussionList, renderDiscussionPost, renderDiscussionReplies } from '../../../interfaces/http/views/discussionView.js';
 import { getActorLabels, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
 import { renderPager, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
 import { paginate, parsePage } from '../../../shared/utils/pagination.js';
@@ -23,8 +24,9 @@ import { buildTopicOptions, renderTopicDatalist, renderTopicFilterOptions } from
 import { renderContextPanel } from '../../../interfaces/http/views/contextPanel.js';
 import { isModuleEnabled } from '../../circle/modules.js';
 import { isCaseSource } from '../../organization/cases.js';
+import { caseHref } from '../../organization/caseLinks.js';
 import { canonicalizeTopicKey } from '../../topics/topicMatch.js';
-import { discussionHref, findDiscussionRecord, isDiscussionPost } from '../discussionLinks.js';
+import { discussionHref, findDiscussionRecord, isDiscussionPost, isDiscussionReplyTo } from '../discussionLinks.js';
 import {
   canPostToGroupLane,
   listPostableGroupLanes,
@@ -92,6 +94,10 @@ export async function postDiscussion({ req, res, state, url }) {
     });
   }
 
+  if (intent === 'reply') {
+    return replyToDiscussion({ res, state, url, body, person });
+  }
+
   // An entry may be scoped to a group's internal lane. Membership and the lane toggle are
   // both checked here, so a crafted POST cannot plant an entry in a group's lane.
   const requestedGroup = readGroupScope(sanitizeText(body.groupId || '', 80));
@@ -146,6 +152,55 @@ export async function postDiscussion({ req, res, state, url }) {
   });
 
   return sendRedirect(res, discussionHref({ groupId: scope.groupId }));
+}
+
+async function replyToDiscussion({ res, state, url, body, person }) {
+  const discussionId = sanitizeText(body.discussionId, 120);
+  const record = findDiscussionRecord(state, person, discussionId);
+  if (!record) {
+    return sendJson(res, 404, { error: 'missing_parent', message: 'That contribution is unavailable.' });
+  }
+  const { entry: parent, scope } = record;
+  if (!canPostToGroupLane(state, person, scope.group, 'discussion')) {
+    return sendJson(res, 403, { error: 'group_membership_required', message: 'Join the group to reply in its discussion.' });
+  }
+  if (readGroupScope(url.searchParams) !== scope.groupId) {
+    return sendJson(res, 409, { error: 'discussion_lane_changed', message: 'This conversation is in a different lane now. Reopen it to review the audience before replying.' });
+  }
+  const content = sanitizeText(body.content, 800);
+  if (!content) {
+    return sendJson(res, 400, { error: 'missing_content', message: 'Write a reply before sending.' });
+  }
+
+  // Scope belongs to the parent. A move carries every reply without rewriting copies
+  // of the lane, and a hidden parent always hides the entire conversation.
+  const reply = stampLocalEntry(state, {
+    id: randomUUID(),
+    discussionParentId: discussionId,
+    content,
+    evidenceLinks: parseEvidenceLinks(body.evidenceLinks || ''),
+    authorHash: person?.pidHash || 'anonymous',
+    createdAt: new Date().toISOString(),
+  });
+  state.discussions.unshift(reply);
+  await persistDiscussions(state);
+  await logTransaction(state, {
+    type: 'discussion_reply',
+    actorHash: reply.authorHash,
+    payload: { discussionId, replyId: reply.id, groupId: scope.groupId },
+    providerLocal: true,
+  });
+  const recipient = findSessionByHash(state, parent.authorHash);
+  if (recipient && recipient.pidHash !== reply.authorHash && findDiscussionRecord(state, recipient, discussionId)) {
+    await createNotification(state, {
+      type: 'discussion_reply',
+      recipientHash: recipient.pidHash,
+      discussionId,
+      noteId: reply.id,
+      message: person?.handle ? `Reply from @${person.handle}.` : 'New reply in Discussion.',
+    });
+  }
+  return sendRedirect(res, `${discussionHref({ ...readBrowse(url), groupId: scope.groupId, post: discussionId })}#discussion-replies`);
 }
 
 // Move a group's discussion one level up: to the parent group, or to the Circle when the
@@ -265,19 +320,28 @@ async function renderFocusedDiscussion({ res, state, person, wantsPartial, url, 
   if (entry && readGroupScope(url.searchParams) !== groupId) {
     return sendRedirect(res, discussionHref({ groupId, post: entry.id }));
   }
+  const permission = evaluateAction(state, person, 'post');
+  const canReply = entry && permission.allowed && canPostToGroupLane(state, person, scope.group, 'discussion');
+  const actionHref = discussionHref({ ...browse, groupId, post: postId });
   const html = await renderPage('discussion-post', {
     person,
     pageKey: 'discussion',
     discussionReturnHref: escapeHtml(discussionHref({ ...browse, groupId })),
     discussionPostHeading: entry ? escapeHtml(resolveTopicBreadcrumb(entry, state)) : 'Contribution unavailable',
     discussionScopeLabel: scope ? escapeHtml(describeScope(scope)) : '',
+    discussionReplyAction: canReply ? '<a class="cta" href="#discussion-reply" data-discussion-reply-link data-partial>Write a reply</a>' : '',
     discussionPost: entry
       ? renderDiscussionPost(entry, state, {
         ...discussionPostOptions(state, person, groupId),
-        actionHref: discussionHref({ ...browse, groupId, post: entry.id }),
+        actionHref,
         focused: true,
       })
       : '<p class="muted">This contribution could not be opened.</p>',
+    discussionReplies: entry ? renderDiscussionReplies(
+      filterVisibleEntries(state.discussions, state, (reply) => isDiscussionReplyTo(reply, postId)),
+      state,
+      { actionHref, postId, groupId, canReply, replyNotice: permission.allowed ? '' : permission.message },
+    ) : '',
   }, { wantsPartial, title: 'Discussion', state });
   return sendHtml(res, html, {}, entry ? 200 : 404);
 }
@@ -338,6 +402,15 @@ async function renderDiscussionShell({ state, person, wantsPartial, url }) {
   });
   if (topicFilter && !filterOptions.has(topicFilterKey)) filterOptions.set(topicFilterKey, topicFilter);
   const pageInfo = paginate(discussionEntries, { page: browse.page });
+  const replyCounts = new Map(pageInfo.items.map((entry) => [entry.id, 0]));
+  if (replyCounts.size) {
+    const visibleReplies = filterVisibleEntries(state.discussions, state, (item) =>
+      replyCounts.has(item?.discussionParentId) && isDiscussionReplyTo(item, item.discussionParentId));
+    for (const entry of visibleReplies) {
+      const parentId = entry.discussionParentId;
+      replyCounts.set(parentId, replyCounts.get(parentId) + 1);
+    }
+  }
   const discussionPager = renderPager(pageInfo, {
     baseHref: '/discussion',
     query: { q, topic: topicFilter, group: activeGroupId || '' },
@@ -375,6 +448,7 @@ async function renderDiscussionShell({ state, person, wantsPartial, url }) {
         browse: { ...browse, page: pageInfo.page },
         actionHref: discussionHref({ ...browse, groupId: activeGroupId }),
         topicCache,
+        replyCounts,
       }),
       discussionPager,
       discussionScopeTabs: renderScopeTabs({ state, person, activeGroupId, q, topic: topicFilter }),
@@ -411,7 +485,7 @@ function discussionPostOptions(state, person, groupId) {
       if (!isCaseSource(entry)) return null;
       const caseId = caseIds.get(entry.id);
       return caseId
-        ? { href: `/organization?case=${encodeURIComponent(caseId)}`, label: 'View case' }
+        ? { href: caseHref(caseId), label: 'View case' }
         : { href: `/organization?source=${encodeURIComponent(entry.id)}`, label: 'Open a case' };
     };
   }

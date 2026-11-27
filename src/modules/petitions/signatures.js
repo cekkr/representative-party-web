@@ -63,6 +63,7 @@ export async function signPetition({ petition, person, state }) {
         recipientHash: person.pidHash,
         petitionId: petition.id,
         message: `Quorum reached for proposal "${petition.title}". Status set to ${nextLabel}.`,
+        inboxMessage: advanceStage === 'vote' ? 'Voting opened.' : 'Discussion opened.',
       },
       { sessionId: person.sessionId, handle: person.handle },
     );

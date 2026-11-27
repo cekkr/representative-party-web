@@ -1157,6 +1157,13 @@ test('UI notifications surface mentions and persist preferences', { timeout: 600
   await setSessionCookie(page, server.baseUrl, authorSession.sessionId);
   await page.goto(`${server.baseUrl}/notifications`, { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.body.textContent.includes('Mention in a proposal'));
+  await page.setViewport({ width: 320, height: 600 });
+  const noteAlert = '.notification-title a[href*="#proposal-note-"]';
+  assert.equal(await page.$eval(noteAlert, (link) => link.textContent), 'Notify Petition');
+  await page.focus(noteAlert);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id.startsWith('proposal-note-'));
+  await page.goto(`${server.baseUrl}/notifications`, { waitUntil: 'load' });
 
   const initiallyChecked = await page.$eval('input[name="notifyProposalComments"]', (el) => el.checked);
   assert.equal(initiallyChecked, true);
@@ -1177,7 +1184,50 @@ test('UI notifications surface mentions and persist preferences', { timeout: 600
   assert.equal(new URL(page.url()).pathname, '/notifications');
 });
 
-test('UI petition revisions and freeze state update', { timeout: 60000 }, async (t) => {
+test('a proposal draft keeps its fields after keyboard validation without JavaScript', { timeout: 30000 }, async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const giulia = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  await postForm(`${baseUrl}/profile`, {
+    intent: 'ui-preferences', uiTheme: 'system', uiAccent: 'blue', uiDensity: 'compact', uiLargeText: 'on', uiReducedMotion: 'on',
+  }, giulia);
+  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await setSessionCookie(page, baseUrl, giulia.sessionId);
+  await page.setViewport({ width: 390, height: 700 });
+  await page.setJavaScriptEnabled(false);
+  await page.goto(`${baseUrl}/petitions?compose=proposal#petitions-compose`, { waitUntil: 'load' });
+
+  const form = '#petitions-compose form';
+  const title = 'Conditional intramoenia';
+  await page.type(`${form} [name="title"]`, title);
+  await page.type(`${form} [name="topic"]`, 'Healthcare / Waiting lists');
+  await page.type(`${form} [name="summary"]`, ' ');
+  const submit = async () => {
+    await page.focus(`${form} button[type="submit"]`);
+    const [response] = await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+    return response;
+  };
+  assert.equal((await submit()).status(), 400);
+  assert.match(await page.$eval('#proposal-create-errors', (node) => node.textContent), /Write a summary/);
+  assert.equal(await page.$eval(`${form} [name="title"]`, (node) => node.value), title);
+  await page.waitForFunction(() => document.activeElement.matches('textarea[name="summary"][aria-invalid="true"]'));
+
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${theme} at ${width}px`);
+    }
+  }
+  await page.keyboard.type('Apply the ALPI cap when PNGLA waiting times are missed.');
+  assert.equal((await submit()).status(), 200);
+  assert.ok(new URL(page.url()).searchParams.get('proposal'));
+  assert.equal(await page.$eval('main h1', (node) => node.textContent.trim()), title);
+});
+
+test('UI petition revisions and scheduled freeze state update', { timeout: 60000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });
   t.after(async () => server.stop());
@@ -1240,15 +1290,29 @@ test('UI petition revisions and freeze state update', { timeout: 60000 }, async 
   await statusSelect.select('vote');
   const confirmFreeze = await statusForm.$('input[name="confirmFreeze"]');
   await confirmFreeze.click();
+  await moderatorPage.keyboard.press('Tab');
+  assert.equal(await moderatorPage.evaluate(() => document.activeElement.name), 'scheduleClose');
+  await moderatorPage.keyboard.press('Space');
   const applyButton = await statusForm.$('button[type="submit"]');
   await applyButton.click();
   await moderatorPage.waitForFunction(() => document.body.textContent.includes('Frozen proposal text'));
   await moderatorPage.waitForSelector('nav[aria-label="Proposal sections"] [aria-current="page"][href*="view=ballot"]');
+  assert.match(await moderatorPage.$eval('.ballot-timing', (node) => node.textContent), /UTC\. Voting closes automatically/);
   assert.equal(await moderatorPage.$('form[action="/petitions/update"]'), null);
   await moderatorPage.click('a[href*="view=history#revision-"]');
   await moderatorPage.waitForSelector('nav[aria-label="Proposal sections"] [aria-current="page"][href*="view=history"]');
   const focused = await moderatorPage.evaluate(() => document.activeElement?.textContent);
   assert.match(focused, /Revision used for the ballot/);
+
+  await moderatorPage.setJavaScriptEnabled(false);
+  await moderatorPage.goto(draft.url, { waitUntil: 'load' });
+  await moderatorPage.select('form[action="/petitions/status"] select[name="status"]', 'closed');
+  await Promise.all([
+    moderatorPage.waitForNavigation({ waitUntil: 'load' }),
+    moderatorPage.click('form[action="/petitions/status"] button[type="submit"]'),
+  ]);
+  assert.match(await moderatorPage.$eval('.ballot-timing', (node) => node.textContent), /Voting closed.* by @/);
+  assert.equal(await moderatorPage.$('#proposal-vote'), null);
 });
 
 test('UI groups open focused views after enhanced creation and ordinary HTML membership changes', { timeout: 60000 }, async (t) => {
@@ -1653,6 +1717,76 @@ test('UI proposal search and threaded replies work with ordinary HTML', { timeou
   }
 });
 
+test('fact-check reviews open the exact note with native and enhanced forms', { timeout: 60000 }, async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const valentina = await createVerifiedSession(baseUrl, { pidHash: 'valentina-sanna' });
+  const elena = await createVerifiedSession(baseUrl, { pidHash: 'elena-rossi' });
+  assert.equal((await postForm(`${baseUrl}/admin`, { intent: 'session', sessionId: elena.sessionId, sessionRole: 'moderator' })).status, 200);
+  const draft = await postForm(`${baseUrl}/petitions`, {
+    title: 'Conditional intramoenia', topic: 'Healthcare / Waiting lists', summary: 'Review the evidence for a national cap.',
+  }, valentina);
+  const petitionId = new URL(draft.url).searchParams.get('proposal');
+  assert.ok(petitionId);
+  const requested = await postForm(`${baseUrl}/petitions/comment`, {
+    petitionId, content: 'Can a survey of 14 health authorities support a national cap?', stance: 'question', factCheck: 'yes',
+  }, valentina);
+  assert.equal(requested.status, 200);
+
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setViewport({ width: 320, height: 600 });
+  await setSessionCookie(page, baseUrl, elena.sessionId);
+  await page.setJavaScriptEnabled(false);
+  await page.goto(`${baseUrl}/petitions?q=intramoenia`);
+  await page.focus('#petitions-fact-checks a');
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  const hash = new URL(page.url()).hash;
+  assert.match(hash, /^#proposal-note-/);
+  const filter = 'nav[aria-label="Filter notes by fact-check status"]';
+  await page.focus(`${filter} a[href*="factCheck=open"]`);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('factCheck'), 'open');
+  const form = '[data-fact-check-review]';
+  await page.focus(`${form} summary`);
+  await page.keyboard.press('Enter');
+  await page.type(`${form} textarea[name="explanation"]`, 'The sample shows local variation and cannot establish national prevalence.');
+  await page.type(`${form} textarea[name="evidenceLinks"]`, 'https://example.rcn.it/waiting-lists/survey-method');
+  await page.focus(`${form} button[type="submit"]`);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).hash, hash);
+  assert.equal(new URL(page.url()).searchParams.get('factCheck'), null);
+  assert.equal(new URL(page.url()).searchParams.get('q'), 'intramoenia');
+  assert.match(await page.$eval(hash, (card) => card.innerText), /cannot establish national prevalence/);
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload();
+  await page.focus(`${form} summary`);
+  await page.keyboard.press('Enter');
+  await page.type(`${form} textarea[name="explanation"]`, 'The next dataset includes additional regions.');
+  await page.focus(`${form} button[type="submit"]`);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((target) => document.querySelector(target)?.textContent.includes('includes additional regions') &&
+    document.activeElement === document.querySelector(target), {}, hash);
+  assert.match(await page.$eval(hash, (card) => card.innerText), /Reopened by/);
+  assert.equal(new URL(page.url()).hash, hash);
+
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  for (const theme of ['light', 'dark']) {
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      const overflows = await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+        document.body.dataset.uiTextScale = 'large';
+        document.querySelector('[data-fact-check-review]').open = true;
+        return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+      }, theme);
+      assert.equal(overflows, false, `${theme} review fits at ${width} px`);
+    }
+  }
+});
+
 // An expanded compose form is taller than a short viewport. Two layout choices break
 // it, and both shipped at some point: capping the aside with overflow:auto clips the
 // form so its submit button sits outside the rail's visible box, and making the aside
@@ -1708,7 +1842,7 @@ test('compose forms stay reachable at a short viewport', { timeout: 60000 }, asy
   }
 });
 
-test('organization case details stay ahead of the queue and fit a phone viewport', { timeout: 30000 }, async (t) => {
+test('organization deadlines and case filters work in ordinary HTML and partial navigation', { timeout: 30000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });
   t.after(async () => server.stop());
@@ -1727,6 +1861,7 @@ test('organization case details stay ahead of the queue and fit a phone viewport
     intent: 'promote', sourceId: source[1], voiceType: 'need',
     summary: 'Weekend boarding in the Emergency Department',
     consequence: 'Triage staff must reassess patients while they wait for admission.',
+    acknowledgementDueAt: '2000-01-03T12:00',
   }, member);
   assert.equal(opened.status, 200);
 
@@ -1738,6 +1873,9 @@ test('organization case details stay ahead of the queue and fit a phone viewport
 
   const page = await browser.newPage();
   await setSessionCookie(page, baseUrl, member.sessionId);
+  await postForm(`${baseUrl}/profile`, {
+    intent: 'ui-preferences', uiTheme: 'system', uiAccent: 'blue', uiDensity: 'compact', uiLargeText: 'on', uiReducedMotion: 'on',
+  }, member);
   await page.setViewport({ width: 390, height: 844 });
   await page.setJavaScriptEnabled(false);
   await page.goto(opened.url, { waitUntil: 'load' });
@@ -1749,12 +1887,68 @@ test('organization case details stay ahead of the queue and fit a phone viewport
   }));
   assert.ok(layout.scrollWidth <= layout.width, 'the case and queue fit the viewport');
   assert.ok(layout.caseTop < layout.queueTop, 'the case precedes its queue');
+  assert.match(await page.$eval('.case-heading', (node) => node.innerText), /Acknowledgement overdue/i);
+
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${theme} at ${width}px`);
+    }
+  }
+
+  const filter = '#organization-case-queue form';
+  const filterButton = `${filter} button[type="submit"]`;
+  await page.select(`${filter} select[name="status"]`, 'overdue');
+  await page.focus(filterButton);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'overdue');
+  assert.match(await page.$eval('#organization-case-queue .pressure-case', (node) => node.innerText), /Weekend boarding/);
+
+  await page.type('textarea[name="note"]', 'Received by the admissions-flow group.');
+  await page.$eval('input[name="reviewAt"]', (input) => { input.value = '2027-01-18'; });
+  await page.focus('#organization-case-work button[type="submit"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('case'), new URL(opened.url).searchParams.get('case'));
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'overdue');
+  assert.match(await page.$eval('.case-history', (node) => node.innerText), /after opening · after the deadline/);
+  assert.match(await page.$eval('#organization-case-queue', (node) => node.innerText), /No cases match your filters/);
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.evaluate(() => { document.body.dataset.caseFilterTest = 'same-document'; });
+  await page.select(`${filter} select[name="status"]`, 'acknowledged');
+  await page.focus(filterButton);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('status') === 'acknowledged');
+  assert.match(await page.$eval('#organization-case-queue .pressure-case', (node) => node.innerText), /Acknowledged/);
+  assert.equal(await page.$eval('body', (node) => node.dataset.caseFilterTest), 'same-document');
+
+  await page.setJavaScriptEnabled(false);
+  await page.setViewport({ width: 320, height: 600 });
+  await page.goto(`${baseUrl}/organization?view=preview`, { waitUntil: 'load' });
+  await page.focus('.pressure-case[href*="case=farmaci-alto-costo"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).hash, '#pressure-focus');
+  await page.focus('#pressure-layers a[href*="layer=funds"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.match(await page.$eval('#pressure-layer-funds', (node) => node.closest('section').textContent), /€2,400,000 remaining annual budget/);
+  assert.equal(await page.$eval('#pressure-layers a[aria-current="page"]', (node) => node.textContent.trim().startsWith('Funds')), true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.focus('#pressure-layers a[href*="layer=protection"]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id === 'pressure-layer-protection');
+  assert.equal(new URL(page.url()).searchParams.get('case'), 'farmaci-alto-costo');
 });
 
-test('Discussion search opens evidence and returns to the same filters with or without JavaScript', { timeout: 60000 }, async (t) => {
+test('Discussion search and replies retain their context with or without JavaScript', { timeout: 60000 }, async (t) => {
   const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
   t.after(stop);
   const session = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  const respondent = await createVerifiedSession(baseUrl, { pidHash: 'sofia-bianchi' });
   const evidence = 'https://example.rcn.it/waiting-lists/survey-method';
   assert.equal((await postForm(`${baseUrl}/discussion`, {
     topic: 'Healthcare / Waiting lists',
@@ -1769,32 +1963,82 @@ test('Discussion search opens evidence and returns to the same filters with or w
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  await setSessionCookie(page, baseUrl, respondent.sessionId);
   await page.setViewport({ width: 320, height: 700 });
   const filters = '#discussion-filters';
   const result = '#discussion-feed .contribution-link';
   const query = 'survey-method';
   for (const enhanced of [true, false]) {
+    const navigate = (action) => Promise.all([enhanced ? null : page.waitForNavigation(), action()]);
     await page.setJavaScriptEnabled(enhanced);
     await page.goto(`${baseUrl}/discussion`);
     await page.focus(`${filters} summary`);
     await page.keyboard.press('Enter');
     await page.type(`${filters} input[type="search"]`, query);
     await page.select(`${filters} select[name="topic"]`, 'Healthcare');
-    await page.click(`${filters} button[type="submit"]`);
+    await navigate(() => page.click(`${filters} button[type="submit"]`));
     await page.waitForFunction((q) => new URL(location.href).searchParams.get('q') === q, {}, query);
     assert.equal((await page.$$(result)).length, 1);
     await page.focus(result);
-    await page.keyboard.press('Enter');
+    await navigate(() => page.keyboard.press('Enter'));
     // The collection card already carries the evidence link, so wait for the
     // destination heading before asserting: the enhanced swap may still be in flight.
     await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Healthcare / Waiting lists');
     await page.waitForSelector(`main .topic-card a[href="${evidence}"]`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     if (enhanced) assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H1');
-    await page.goBack();
+    const reply = enhanced ? 'Compare the median across priority classes.' : 'Show the distribution alongside the median.';
+    await page.focus('a[href="#discussion-reply"]');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement.id === 'discussion-reply');
+    await page.type('#discussion-reply textarea[name="content"]', reply);
+    await page.focus('#discussion-reply button[type="submit"]');
+    await navigate(() => page.keyboard.press('Enter'));
+    await page.waitForFunction((text) => document.querySelector('#discussion-replies ol')?.textContent.includes(text), {}, reply);
+    assert.equal(new URL(page.url()).hash, '#discussion-replies');
+    if (enhanced) assert.equal(await page.evaluate(() => document.activeElement.id), 'discussion-replies');
+    await page.focus('main .forum-reading > a');
+    await navigate(() => page.keyboard.press('Enter'));
     await page.waitForSelector(result);
     assert.equal(await page.$eval(`${filters} input[type="search"]`, (input) => input.value), query);
     assert.equal(await page.$eval(`${filters} select[name="topic"]`, (select) => select.value), 'Healthcare');
+  }
+
+  await page.setJavaScriptEnabled(true);
+  await setSessionCookie(page, baseUrl, session.sessionId);
+  await page.goto(`${baseUrl}/notifications`);
+  const replyLink = '.notification-row a[href*="#discussion-reply-"]';
+  assert.equal((await page.$$(replyLink)).length, 2);
+  await page.focus(replyLink);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id.startsWith('discussion-reply-'));
+  assert.match(await page.$eval(':focus .reply-card__text', (note) => note.textContent), /Show the distribution/);
+
+  const conversation = page.url();
+  const activityUrl = `${baseUrl}/delegates/${respondent.pidHash}?view=activity`;
+  await page.setJavaScriptEnabled(false);
+  await page.goto(activityUrl);
+  const activityReply = '[data-composer-section="delegate-profile-discussion"] li:first-child a';
+  assert.equal(await page.$eval(activityReply, (link) => link.href), conversation);
+  await page.focus(activityReply);
+  await Promise.all([page.waitForNavigation(), page.keyboard.press('Enter')]);
+  assert.equal(page.url(), conversation);
+
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  for (const url of [conversation, activityUrl]) {
+    await page.goto(url);
+    for (const theme of ['light', 'dark']) {
+      for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+        await page.setViewport({ width, height });
+        const fits = await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+          document.body.dataset.uiTextScale = 'large';
+          const root = document.documentElement;
+          return root.scrollWidth <= root.clientWidth;
+        }, theme);
+        assert.ok(fits, `${new URL(url).pathname} fits at ${width}px in ${theme} theme`);
+      }
+    }
   }
 });
 

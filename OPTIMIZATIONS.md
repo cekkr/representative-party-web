@@ -15,7 +15,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Cache per-handle follow-type counts (or increment on follow/unfollow) to avoid recomputing tallies on every social feed render.
 - Cache normalized topic keys in entries to avoid repeated normalization and filtering in topic views.
 - Add write-behind queues for persistence to batch JSON writes during bursty activity (discussion/posts/comments).
-- Index organization cases by source id and add indexed text search when queue size warrants it. The live queue currently joins cases and discussion sources in memory.
+- Index organization cases by source id, acknowledgement deadline, and text when queue size warrants it. The live queue currently joins readable discussion sources and filters cases in memory.
 - Add request-scoped memoization for common lookups (policy, actor labels, person/session) inside controllers.
 - Track incremental counts in state (discussions/petitions/groups) to avoid full scans when only counts are needed.
 - Add bounded list windows (e.g., keep latest N for discussions/social) with optional archive paging to limit memory growth.
@@ -62,6 +62,9 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Give Discussion promotion alerts and Social reply or mention alerts stable record links. Check the current record audience before including a link or its details. Social currently links a reply's parent when it appears on the same visible page.
 - Recover invalid ordinary Social and Discussion submissions in context. Preserve safe text fields and guide the member through selecting an attachment again when needed.
+- Give a proposal reply whose parent is no longer visible a recovery step that retains its text and lets the member explicitly choose a new destination.
+- Shorten the navigation search placeholder so it fits the desktop rail at the default text size.
+- Give the Groups browser regression an explicit navigation checkpoint when opening Activity. One run concurrent with the Scenario A walkthrough timed out waiting for the panel, and the same test passed in isolation.
 
 - Page closed election histories on group Decisions and delegate Endorsements if they outgrow a single view. Keep election-id links usable across pages.
 - Preserve open settings disclosures after a successful write so the saved values are visible immediately.
@@ -71,7 +74,12 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Omit the redundant “Updated” byline when a proposal’s latest timestamp is its creation time.
 - Old fragment-only proposal bookmarks scroll to the summary on their original collection page. The server receives no fragment, so old bookmarks outside the current collection cannot resolve directly. Prefer canonical proposal URLs in every producer.
-- Add proposal reply alerts for the parent author under the existing proposal-comment preference. Apply the stored lane and preview gates and deduplicate against a proposal-author or mention alert.
+- Page long Discussion reply lists while keeping individual reply links usable from the inbox, People activity, and older bookmarks.
+- Page long fact-check queues if moderators routinely need to reach requests beyond the eight oldest in the selected proposal lane and filters.
+- Surface a jump link to the fact-check queue in narrow layouts once the collection regularly pushes it below the initial viewport. Honor the member’s section visibility when showing the link.
+- Reuse the inbox’s indexed note lookup for Discussion thread and profile parent lookups if scans become material on large stores.
+- Handle local fragment navigation without a full document reload when the shared history listener receives `popstate`. Keep SSR links usable and preserve the fragment focus used by partial navigation.
+- Review whether delegate vote summaries and scores should filter ballots by the viewer's proposal access. Discussion activity now uses the viewer's read checks.
 - Focus the newly submitted note after an enhanced proposal POST. Replies currently return to the parent note and new contributions return to the heading.
 - Finish migrating the remaining `callout is-verbose` label/value dumps to the shared context panel (`interfaces/http/views/contextPanel.js`). `/petitions`, `/social`, the `/admin` circle-settings block, `/discussion`, and `/forum` are converted; `auth-eudi.html`'s three-line verifier callout (`hashOnlyMessage`/`policyNote`/`resumeHint`) still flattens facts and guidance into one muted list — fold it into `renderContextPanel` facts/guidance for full consistency.
 - Scenario A's social lane now seeds 10 attributed posts, 6 typed follows, and a reshare (`journeySocial` in `scripts/party-journeys.js`), so `/social/feed` is populated and screenshot as `party-social`. Still missing from A2.13: a locked photo (multipart upload) with a view-request notification — add it so the provider-local media path is exercised in the party fixture too.
@@ -113,6 +121,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Carry group lane visibility into transaction read and export policy. Home excludes scoped records and restricts audit previews to signed-in provider admins, but raw transaction endpoints can expose lane payloads. Resolve legacy records through their stored source when the audit payload has no group ID, and keep legitimate operator audit access.
 - Apply proposal lane read access to exported transaction metadata and other profile/activity consumers. Proposal comment notifications and outbound mentions, inbox display, and delegate ballot queues now check the proposal’s current lane.
+- Apply proposal lane access to ballot gossip and `/votes/ledger`. Agree on which providers may see a lane's ballot and cutoff before replicating scoped proposal timing.
 - `POST /circle/peers` (`registerPeer`) accepts anonymous requests, so anyone reachable can add peers to the gossip set. Peers are "hints, not trust anchors" by design, but unauthenticated writes to the peer list still deserve an explicit policy decision (admin-only, or signed peer announcements).
 - `/transactions` and `/transactions/ledger` are world-readable and expose `actorHash`, digests, and payload topics. Blinded hashes are the intended pseudonym, so this is arguably the transparency goal — but it should be a documented decision with a per-provider toggle rather than an implicit default.
 - Internal errors leak raw exception text to clients (`{"error":"internal_error","detail":"error:1E08010C:DECODER routines::unsupported"}`). Log the detail server-side and return an opaque reference id instead.
@@ -134,6 +143,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Store organization case extensions in module-owned collections created lazily (`commitments`, `flowEdges`, `authorityGrants`, `funds`, `sectorLinks`, `mediation`, `pressureObservations`, `impactReviews`) while keeping the source message and minimal case envelope canonical.
 - Separate protected identity/relay mappings and mediation evidence from general case storage with stricter retention, access logging, export, and deletion policies; never include them in ordinary gossip snapshots.
 - Move to incremental snapshotting for large JSON stores to reduce write amplification.
+- Serialize writes to the shared discussion snapshot on adapters that can complete overlapping saves out of order. Exercise concurrent comment posts and fact-check reviews in adapter restart tests.
 - Add a transactional case-and-audit write where supported. The case retains attribution and dates, and resubmission repairs an interrupted audit append using a stable event id.
 - Add compaction or rotation for transactions and notifications to avoid unbounded JSON growth.
 - Centralize schema/table definitions across adapters and create module-owned tables/collections (defined inside modules) lazily only when modules are enabled.
@@ -143,6 +153,10 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Pilot libp2p gossipsub channels for social-lane event replication (with bounded replay + signature checks) to reduce HTTP gossip overhead on high-churn feeds.
 
 ## Completed
+
+- Coordination cases can record an optional acknowledgement deadline. The live queue filters overdue cases, and the record derives elapsed time from opening and the attributed receipt.
+
+- Ordinary proposal forms recover missing required draft, revision, and contribution text beside the invalid field. A rejected draft reaches category registration only after correction and resubmission.
 
 - People and Groups workspace return links preserve directory search and page. Delegate profiles show closed election outcomes and link to the exact group result.
 
@@ -263,9 +277,11 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Possible: `triggerDeepLink` navigates to the wallet scheme 250 ms after every handoff render, including on desktop where the QR is the intended path and the navigation fails silently. Only auto-open on touch devices, or leave it to the Open wallet link.
 - Admin form values are now escaped in one pass (`ADMIN_FORM_VALUE_KEYS` in the admin controller). Previously they were inserted verbatim, so a member's provider-local profile field could break out of the admin attribute textarea. Possible: make the template engine escape by default with an explicit raw marker for prebuilt HTML, which would remove this class of bug from every module instead of listing keys.
 - Admin handlers now return an explicit `outcome` (`ADMIN_OUTCOME` in `adminSections.js`: applied, partial, or not applied) beside their message, and the notice tone follows it instead of a wording regex. The regex had read "Confirm the merge after reviewing the previews", "Anchor suggestion missing key or action", and "Unknown anchor action" as confirmations. A message without a known outcome renders as a warning. Possible: `/extensions` and the governance/groups/delegation flash blocks still have no outcome; giving them the same field would let `formFeedback.js` own every settings notice.
-- Inbox rows now name the record, its lane (`describeLaneScope` in `shared.js`, shared with the proposal header), and its topic. The record title is left out when the stored message already quotes it, since older proposal and Social messages embed the title or a snippet. Possible: store the record title on the notification separately from the message, so the row can always lead with the name and the message can say only what happened.
+- Inbox rows use the current readable record for the linked headline. Lane and topic remain below the event. New alerts use compact inbox summaries, and outbound producers can supply standalone delivery copy. Legacy alerts keep their stored details.
+- Possible: share per-page lookups for Discussion and Social alert sources if larger inbox pages make repeated source collection lookups measurable. Keep audience and lane checks in the existing read helpers.
 - Possible: the notification excerpt and two `truncateText` helpers (admin, `petitionView.js`) each cut text differently (`...` versus `…`, word boundary or not). One shared excerpt helper in `text.js` would keep cut text consistent across surfaces.
-- The Ballot now shows when voting opened and closed, the constitution's vote window, and the delegate window. `voteWindowDays` and `discussionWindowDays` are published guidance only: nothing closes voting or ends discussion when the window passes, so the Ballot says "A moderator closes voting". Moderators now get a "Past their window" queue on `/petitions` (`windows.js`), and the Overview shows the discussion window measured from `discussionOpenedAt` (migration 30). Possible: a scheduled close would make the vote window binding, with the closing recorded as `closedBy: 'schedule'`; it needs an explicit constitution switch so a published guideline never starts closing ballots silently.
+- The Ballot shows the advisory vote window or the binding UTC deadline chosen by a moderator at freeze. The provider rejects votes at the cutoff and persists `closedBy: 'schedule'` through its close sweep. An idempotent audit entry is retried from the proposal record after failure or restart. The moderator queue lists elapsed advisory windows.
+- Possible: index active scheduled ballots by cutoff to replace the periodic petition scan as deployment volume grows. Add a health metric for the sweep's last successful run and pending audit entries. Evaluate a transactional outbox shared by other writes that currently persist the record and audit separately.
 - Possible: `tests/ui.test.js` → *UI admin reviews topic anchor suggestions* timed out once (32 s waiting for `Anchor "Economy" archived`) during a full parallel `npm test` and passed alone in 2.5 s. It waits on body text after an enhanced submit, so a slow swap under load can miss it; waiting for the section notice element after the response, as the Discussion test now does for its heading, would remove the flake.
 - Possible: the Ballot's delegation preview calls `resolveDelegation` once per render for the viewer, which scans every delegation and walks the chain. It runs only for an eligible viewer without a ballot, so it is cheap today; a per-request delegation index would serve it and the delegate queues together.
 - Possible: every admin POST re-renders all 20 sections, including extension discovery and outbound/transaction summaries. The one-shot flash cookie in `formOutcome.js` now exists (Extensions already uses it), so admin handlers could redirect to `/admin#<section>` and render the notice on the GET, which would also make a reload after a save harmless.

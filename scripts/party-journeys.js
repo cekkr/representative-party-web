@@ -722,16 +722,14 @@ async function journeyProposal(browser) {
   console.log('\n— proposal: draft → revise → sign to quorum → deliberate → revise again');
   const giulia = await member(browser, 'giulia.ferrero');
   const title = 'Conditional intramoenia: an ALPI cap wherever PNGLA windows are missed';
+  const summaryField = '#petitions-compose textarea[name="summary"]';
 
+  await giulia.setJavaScriptEnabled(false);
   await visit(giulia, '/petitions');
   await typeInto(giulia, '#petitions-compose input[name="title"]', title);
   await typeInto(giulia, '#petitions-compose input[name="topic"]', CATEGORY.waitingLists);
   await typeInto(giulia, '#petitions-compose input[name="quorum"]', '6');
-  await typeInto(
-    giulia,
-    '#petitions-compose textarea[name="summary"]',
-    'In specialties where public-service waiting times exceed PNGLA priority classes, intramoenia activity in the same specialty falls to 15% of public-service volumes until those times return to compliance.',
-  );
+  await typeInto(giulia, summaryField, ' ');
   await typeInto(
     giulia,
     '#petitions-compose textarea[name="problem"]',
@@ -763,7 +761,29 @@ async function journeyProposal(browser) {
     'RCN survey of 14 health authorities (March 2026); review of AGENAS monitoring; legal framework: Laws 120/2007 and 107/2024.',
   );
   await typeInto(giulia, '#petitions-compose textarea[name="evidenceLinks"]', EVIDENCE.survey);
-  await submitNear(giulia, '#petitions-compose input[name="title"]');
+  const submitDraft = async () => {
+    await giulia.focus('#petitions-compose button[type="submit"]');
+    const [response] = await Promise.all([giulia.waitForNavigation({ waitUntil: 'load' }), giulia.keyboard.press('Enter')]);
+    return response;
+  };
+  try {
+    const rejected = await submitDraft();
+    const recovered = rejected?.status() === 400 && await giulia.$eval(summaryField, (field) => {
+      const error = document.getElementById(field.getAttribute('aria-describedby'));
+      return field.closest('details').open && error?.textContent.includes('Write a summary.');
+    });
+    const retained = recovered && await giulia.$eval('#petitions-compose form', (form, expectedTitle, expectedEvidence) =>
+      form.elements.title.value === expectedTitle && form.elements.evidenceLinks.value === expectedEvidence, title, EVIDENCE.survey);
+    if (!retained) {
+      record('ALPI draft validation did not retain the title and evidence for correction');
+      return null;
+    }
+    ok('ALPI draft validation keeps the title and evidence with JavaScript off');
+    await typeInto(giulia, summaryField, 'In specialties where public-service waiting times exceed PNGLA priority classes, intramoenia activity in the same specialty falls to 15% of public-service volumes until those times return to compliance.');
+    await submitDraft();
+  } finally {
+    await giulia.setJavaScriptEnabled(true);
+  }
   const drafted = await expectText(giulia, 'Conditional intramoenia', 'drafting opens the proposal workspace');
   if (!drafted) return null;
 
@@ -886,6 +906,12 @@ async function journeyProposal(browser) {
     );
     await submitNear(marco, '#proposal-comment textarea[name="content"]');
     await expectText(marco, 'Builds on “Regional competence”', 'the reply stays with the claim');
+    await visit(sofia, '/notifications');
+    await expectText(sofia, 'Reply to your proposal note', 'Sofia is notified about the reply to her claim');
+    await clickText(sofia, '.notification-title a[href*="#proposal-note-"]', 'Conditional intramoenia');
+    const note = await sofia.$eval(':focus', (element) => ({ id: element.id, text: element.textContent }));
+    if (note.id.startsWith('proposal-note-') && note.text.includes('existing national platform')) ok('the alert opens Marco’s exact reply');
+    else record('the proposal alert did not focus Marco’s reply');
   }
 
   // A3.5 — a fact-check request against a specific claim.
@@ -901,10 +927,12 @@ async function journeyProposal(browser) {
   await submitNear(valentina, `#petition-${petitionId} textarea[name="content"]`);
 
   await openProposal(giulia, petitionId, 'discussion');
-  await clickText(giulia, 'nav[aria-label="Discussion layout"] a', 'Threads');
-  await shot(giulia, 'party-deliberation', 'Threads shows a Title V objection with the economist’s rebuttal beneath it, alongside the restaurateur’s concern and a fact-check request.', {
-    focus: `#petition-${petitionId}`,
-  });
+  await clickText(giulia, 'nav[aria-label="Filter notes by fact-check status"] a', 'Open fact checks');
+  await expectText(giulia, 'Fact check requested', 'members can find open fact-check requests in Discussion');
+  await clickText(giulia, '.comment-card__actions a', 'Reply');
+  await typeInto(giulia, '#proposal-comment textarea[name="content"]', 'The annex describes how the 14 participating authorities were selected. The survey documents their experience and does not estimate a national rate.');
+  await typeInto(giulia, '#proposal-comment textarea[name="evidenceLinks"]', EVIDENCE.method);
+  await submitNear(giulia, '#proposal-comment textarea[name="content"]');
 
   // A3.11 — the author answers the concerns in the text itself.
   await openProposal(giulia, petitionId);
@@ -919,6 +947,26 @@ async function journeyProposal(browser) {
   await openProposal(giulia, petitionId, 'history');
   await expectText(giulia, 'incentives funded before the cap bites', 'the revision note records why the text changed');
   await shot(giulia, 'party-revisions', 'Deliberation visibly changed the text: the version history runs draft → the economist’s cap revision → the author’s answer to the concerns, each revision attributed and diffable.', {
+    focus: `#petition-${petitionId}`,
+  });
+
+  // A3.5/review — Elena records a review with the evidence left readable in the thread.
+  const reviewer = await member(browser, 'elena.rossi');
+  await visit(reviewer, '/petitions?q=intramoenia');
+  await clickText(reviewer, '#petitions-fact-checks a', 'The survey covers 14 health authorities');
+  const reviewText = 'Use the survey to design the pilot. National estimates require coverage beyond the 14 participating authorities.';
+  await typeInto(reviewer, '[data-fact-check-review] textarea[name="explanation"]', reviewText);
+  await typeInto(reviewer, '[data-fact-check-review] textarea[name="evidenceLinks"]', EVIDENCE.method);
+  await submitNear(reviewer, '[data-fact-check-review] textarea[name="explanation"]');
+  await expectText(reviewer, 'Fact check reviewed', 'the moderation queue opens the request and records a review');
+  await visit(valentina, '/notifications');
+  await expectText(valentina, 'Fact-check request reviewed', 'Valentina is notified when her request is reviewed');
+  await clickText(valentina, '.notification-row:first-child .notification-title a', 'Conditional intramoenia');
+  await expectText(valentina, reviewText, 'the requester opens the attributed review and evidence');
+
+  await openProposal(giulia, petitionId, 'discussion');
+  await clickText(giulia, 'nav[aria-label="Discussion layout"] a', 'Threads');
+  await shot(giulia, 'party-deliberation', 'Threads shows the Title V objection and rebuttal, plus the sampling question, an attributed review, and its supporting evidence.', {
     focus: `#petition-${petitionId}`,
   });
 
@@ -989,6 +1037,7 @@ async function journeyVote(browser, petitionId) {
     form.querySelector('select[name="status"]').value = 'vote';
     const confirm = form.querySelector('input[name="confirmFreeze"]');
     if (confirm) confirm.checked = true;
+    form.querySelector('input[name="scheduleClose"]').checked = true;
     form.querySelector('button[type="submit"]')?.click();
     return true;
   }, petitionId);
@@ -1003,6 +1052,7 @@ async function journeyVote(browser, petitionId) {
   await expectText(elena, 'Revision used for the ballot', 'the frozen ballot links to its exact attributed revision');
   await openProposal(elena, petitionId, 'ballot');
   await expectText(elena, 'Frozen at', 'the draft is frozen and the freeze is attributed to the moderator');
+  await expectText(elena, 'Voting closes automatically.', 'the Ballot publishes the scheduled cutoff');
   await expectText(elena, 'A 20% cap per specialty', 'the frozen action reflects the economist’s revision');
 
   // Members vote — and Luca votes no, so the tally is not a rubber stamp.
@@ -1384,6 +1434,16 @@ async function journeyGroupLane(browser, ids) {
   // tommaso is a plain member: he can ask, not decide.
   const tommaso = await member(browser, 'tommaso.ricci');
   await visit(tommaso, `/discussion?group=${branchId}`);
+  await clickText(tommaso, '#discussion-feed .contribution-link', TOPIC.waitingLists);
+  const replyText = 'Compare the same priority class across the three health authorities before we cite the Palermo figure.';
+  await typeInto(tommaso, '#discussion-reply textarea[name="content"]', replyText);
+  await submitNear(tommaso, '#discussion-reply textarea[name="content"]');
+  await expectText(tommaso, replyText, 'a branch member replies in the focused conversation');
+  await visit(nadia, '/notifications');
+  await expectText(nadia, 'Reply to your contribution', 'the author receives a branch reply alert');
+  await clickText(nadia, '.notification-title a[href*="#discussion-reply-"]', 'Branch working note');
+  await expectText(nadia, replyText, 'the alert opens the reply in its branch conversation');
+  await visit(tommaso, `/discussion?group=${branchId}`);
   await typeInto(
     tommaso,
     'form[data-enhance="promotion-request"] input[name="note"]',
@@ -1418,12 +1478,25 @@ async function journeyGroupLane(browser, ids) {
   await visit(irene, `/discussion?group=${parentId}`);
   await expectText(irene, noteNeedle, 'the approved note now sits in the parent circle’s lane');
   await expectText(irene, 'Promoted from', 'the move is stamped on the item, not silent');
+  await clickText(irene, '#discussion-feed .contribution-link', TOPIC.waitingLists);
+  await expectText(irene, replyText, 'the reply moves with the contribution');
   await shot(
     irene,
     'party-promotion',
-    'A member asks, a lane moderator decides: the branch note is moved up to the parent circle and stamped “Promoted from …”. It is a move, not a copy — the thread keeps its id, so its replies travel with it and a decline would have carried a reason.',
-    { focus: '[data-composer-section="discussion-feed"]' },
+    'A member asks and a lane moderator approves. The parent circle receives the original contribution, its attributed reply, and the “Promoted from” trail.',
+    { focus: 'main .forum-reading' },
   );
+  await visit(irene, '/delegates?q=tommaso.ricci');
+  await clickText(irene, '.person-card h3 a', '@tommaso.ricci');
+  await clickText(irene, 'nav[aria-label="Profile sections"] a', 'Activity');
+  await expectText(irene, replyText, 'People activity includes the reply Irene can read');
+  await clickText(irene, '[data-composer-section="delegate-profile-discussion"] a', 'Compare the same priority class');
+  const destination = new URL(irene.url());
+  if (destination.searchParams.get('group') === parentId && destination.hash.startsWith('#discussion-reply-')) {
+    ok('People activity opens the reply in the parent lane');
+  } else {
+    record('People activity did not open the reply in its current lane');
+  }
 }
 
 /**

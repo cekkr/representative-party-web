@@ -1,4 +1,7 @@
 let defaultFormatter;
+const utcFormatter = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
+});
 
 export function formatTimestamp(value, fallback = '') {
   if (!value) return fallback;
@@ -17,4 +20,9 @@ export function formatTimestamp(value, fallback = '') {
     });
   }
   return defaultFormatter.format(date);
+}
+
+export function formatUtcTimestamp(value) {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? `${utcFormatter.format(time)} UTC` : '';
 }

@@ -52,8 +52,20 @@ export async function persistOrganizationCases(state, cases) {
   state.organizationCases = cases;
 }
 
-export async function persistPetitions(state) {
-  await state.store.savePetitions(state.petitions);
+// Scheduled closing runs alongside member and moderator writes. Queue these
+// full-collection saves on every adapter so an earlier write cannot clobber one.
+const petitionWrites = new WeakMap();
+const transactionWrites = new WeakMap();
+
+function enqueueWrite(queue, state, save) {
+  const previous = queue.get(state) || Promise.resolve();
+  const write = previous.catch(() => {}).then(save);
+  queue.set(state, write);
+  return write;
+}
+
+export function persistPetitions(state) {
+  return enqueueWrite(petitionWrites, state, () => state.store.savePetitions(state.petitions));
 }
 
 export async function persistSignatures(state) {
@@ -122,8 +134,8 @@ export async function persistProfileAttributes(state) {
   await state.store.saveProfileAttributes(state.profileAttributes || []);
 }
 
-export async function persistTransactions(state) {
-  await state.store.saveTransactions(state.transactions || []);
+export function persistTransactions(state) {
+  return enqueueWrite(transactionWrites, state, () => state.store.saveTransactions(state.transactions || []));
 }
 
 export async function persistTransactionSummaries(state) {

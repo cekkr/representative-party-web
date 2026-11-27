@@ -489,22 +489,46 @@ async function journeyDelegation(browser) {
   });
 }
 
-/** The organization workspace: read a case, switch layers. */
+/** The attributed Scenario B case, from its Discussion source to a timed acknowledgement. */
 async function journeyOrganization(browser) {
-  console.log('\n— organization: read a case and switch layers');
-  const nadia = await member(browser, 'nadia');
+  console.log('\n— organization: acknowledge a weekend boarding case');
+  const source = 'At 03:40 we have 11 patients waiting for a bed, four for more than 24 hours, including two people over eighty.';
+  const title = 'Weekend boarding in the Emergency Department';
+  const nadia = await member(browser, 'n.calabrese');
+  await visit(nadia, '/discussion');
+  await typeInto(nadia, '#discussion-compose input[name="topic"]', 'Emergency Department / Admissions');
+  await typeInto(nadia, '#discussion-compose textarea[name="content"]', source);
+  await typeInto(nadia, '#discussion-compose textarea[name="evidenceLinks"]', 'https://example.org/asl-val-sereno/admissions-flow');
+  await submitNear(nadia, '#discussion-compose textarea[name="content"]');
+  await expectText(nadia, source, 'Nadia reads the posted boarding report');
 
-  await visit(nadia, '/organization?view=preview');
-  await expectText(nadia, 'Night medication deliveries', 'the focused case opens on its source message');
-  await shot(nadia, 'organization-case', 'The focused case opens on the source message, with the case lens beside it.', { focus: '.pressure-board' });
+  const ferrara = await member(browser, 'r.ferrara');
+  await ferrara.setJavaScriptEnabled(false);
+  await visit(ferrara, '/discussion');
+  if (!(await clickText(ferrara, 'a[href^="/organization?source="]', 'Open a case'))) return;
+  await expectText(ferrara, source, 'the promotion form opens on the attributed boarding report');
+  await typeInto(ferrara, 'input[name="summary"]', title);
+  await selectOption(ferrara, 'select[name="voiceType"]', 'need');
+  await typeInto(ferrara, 'textarea[name="consequence"]', 'Triage staff must reassess patients while they wait for admission.');
+  const deadline = new Date(Date.now() - 60 * 60_000).toISOString().slice(0, 16);
+  await ferrara.$eval('input[name="acknowledgementDueAt"]', (input, value) => { input.value = value; }, deadline);
+  await submitNear(ferrara, 'input[name="summary"]');
+  await expectText(ferrara, 'Acknowledgement overdue', 'the case shows the missed acknowledgement deadline');
 
-  const switched = await clickText(nadia, '.pressure-layer-tab', 'Protection', { optional: true });
-  if (switched) {
-    await expectText(nadia, 'Protection', 'switching to a disabled layer shows its preview');
-    await shot(nadia, 'organization-layer', 'A layer that is not enabled stays visible as a labeled preview.', { focus: '.pressure-board' });
-  } else {
-    record('could not switch to the Protection layer tab');
-  }
+  await ferrara.setViewport({ width: 390, height: 700, deviceScaleFactor: 1 });
+  await selectOption(ferrara, '#organization-case-queue select[name="status"]', 'overdue');
+  await submitNear(ferrara, '#organization-case-queue select[name="status"]');
+  await expectText(ferrara, title, 'the overdue queue still lists the boarding case');
+  await shot(ferrara, 'organization-deadline', 'The published UTC deadline makes the overdue acknowledgement visible.', { focus: '#organization-case-work' });
+
+  await typeInto(ferrara, 'textarea[name="note"]', 'Received. The admissions-flow group will review the weekend evidence.');
+  const reviewDate = new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+  await ferrara.$eval('input[name="reviewAt"]', (input, value) => { input.value = value; }, reviewDate);
+  await submitNear(ferrara, 'textarea[name="note"]');
+  await expectText(ferrara, 'after opening · after the deadline', 'the record shows when receipt was acknowledged relative to the deadline');
+  await expectText(ferrara, 'No cases match your filters', 'the acknowledged case leaves the overdue queue');
+  await expectText(ferrara, source, 'the acknowledgement still references the original discussion');
+  await shot(ferrara, 'organization-case', 'The record keeps the source, acknowledgement and separate review date.', { focus: '#organization-case-work' });
 }
 
 /* ------------------------------------------------------------------- main */

@@ -2,6 +2,7 @@ import { isModuleEnabled } from '../circle/modules.js';
 import { filterVisibleEntries } from '../federation/replication.js';
 import { findDiscussionRecord, isDiscussionPost } from '../discussion/discussionLinks.js';
 import { canReadProposal } from '../petitions/proposalLinks.js';
+import { SCHEDULE_ACTOR } from '../petitions/voteTiming.js';
 import { listElections, pickWinner } from './groupElections.js';
 import { findCreatorRole } from './groupHistory.js';
 import { getGroupPolicy } from './groupPolicy.js';
@@ -163,7 +164,11 @@ export function listGroupActivity(state, person, group, { canSeeRoster = false, 
             // A quorum freeze is stamped with the last signer, who did not open
             // voting, so the opening carries no actor.
             { type: 'proposal_voting_opened', at: entry.freeze?.frozenAt },
-            { type: 'proposal_voting_closed', at: entry.closedAt, actorHash: actorOf(entry.closedBy) },
+            {
+              type: 'proposal_voting_closed', at: entry.closedAt,
+              scheduled: entry.closedBy === SCHEDULE_ACTOR,
+              actorHash: entry.closedBy === SCHEDULE_ACTOR ? null : actorOf(entry.closedBy),
+            },
           ],
         }));
       }

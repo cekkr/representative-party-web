@@ -1,9 +1,10 @@
 import { renderActorAvatar, renderActorLabel } from '../../interfaces/http/views/actorLabel.js';
 import { renderEvidenceLinks, renderPager, resolveTopicBreadcrumb } from '../../interfaces/http/views/shared.js';
-import { paginate, parsePage } from '../../shared/utils/pagination.js';
-import { escapeHtml, sanitizeText } from '../../shared/utils/text.js';
-import { formatTimestamp } from '../../shared/utils/time.js';
-import { CASE_VOICE_TYPES, isCaseSource } from './cases.js';
+import { paginate } from '../../shared/utils/pagination.js';
+import { escapeHtml } from '../../shared/utils/text.js';
+import { formatTimestamp, formatUtcTimestamp } from '../../shared/utils/time.js';
+import { CASE_VOICE_TYPES, describeAcknowledgement, isCaseSource } from './cases.js';
+import { CASE_QUEUE_FILTERS, caseHref, readCaseBrowse } from './caseLinks.js';
 
 export function buildCaseView(state, { query, canWork, draft = {}, message }) {
   const notice = message ? `<p class="callout" role="alert">${escapeHtml(message)}</p>` : '';
@@ -16,14 +17,19 @@ export function buildCaseView(state, { query, canWork, draft = {}, message }) {
 
   const sourceById = new Map(state.discussions.filter(isCaseSource).map((source) => [source.id, source]));
   const cases = state.organizationCases.filter((entry) => sourceById.has(entry.sourceMessageId));
-  const search = sanitizeText(query.get('q'), 120);
-  const term = search.toLowerCase();
-  const matches = term ? cases.filter((entry) => {
+  const { q, status, page } = readCaseBrowse(query);
+  const term = q.toLowerCase();
+  const now = Date.now();
+  const matches = cases.filter((entry) => {
+    if (status === 'acknowledged' && !entry.acknowledgement) return false;
+    if (status === 'awaiting' && entry.acknowledgement) return false;
+    if (status === 'overdue' && describeAcknowledgement(entry, now).outcome !== 'overdue') return false;
     const source = sourceById.get(entry.sourceMessageId);
-    return [entry.summary, entry.consequence, entry.scope.join(' / '), source.content]
+    return !term || [entry.summary, entry.consequence, entry.scope.join(' / '), source.content]
       .some((value) => value.toLowerCase().includes(term));
-  }) : cases;
-  const pageInfo = paginate(matches, { page: parsePage(query.get('page')) });
+  });
+  const pageInfo = paginate(matches, { page });
+  const browse = { q, status, page: pageInfo.page };
 
   const caseId = query.get('case') || draft.caseId;
   const sourceId = query.get('source') || draft.sourceId;
@@ -36,46 +42,54 @@ export function buildCaseView(state, { query, canWork, draft = {}, message }) {
 
   let detail = '<h2>No case selected</h2><p>Open a discussion post and choose <strong>Open a case</strong> when the issue needs a review.</p><a class="ghost" href="/discussion" data-partial>Go to discussion</a>';
   if (selected) {
-    detail = renderCase(state, selected, sourceById.get(selected.sourceMessageId), draft);
+    detail = renderCase(state, selected, sourceById.get(selected.sourceMessageId), draft, { browse, now });
   } else if (source) {
-    detail = '<h2>Open a case</h2>' + renderPromotion(state, source, draft);
+    detail = '<h2>Open a case</h2>' + renderPromotion(state, source, draft, browse);
   } else if ((caseId || sourceId) && !notice) {
     detail = '<p class="callout">The case or discussion post is unavailable.</p>' + detail;
   }
 
   return {
     caseDetail: notice + detail,
-    caseQueue: renderQueue(pageInfo, selected, search),
+    caseQueue: renderQueue(pageInfo, selected, browse, now),
   };
 }
 
-function renderQueue(pageInfo, selected, search) {
+function renderQueue(pageInfo, selected, browse, now) {
+  const { q, status } = browse;
+  const filtered = Boolean(q || status);
   const rows = pageInfo.items.map((entry) => {
     const active = entry === selected;
-    const query = new URLSearchParams({ case: entry.caseId });
-    if (search) query.set('q', search);
-    if (pageInfo.page > 1) query.set('page', pageInfo.page);
+    const timing = describeAcknowledgement(entry, now);
     return `
-      <a class="pressure-case${active ? ' is-active' : ''}" href="/organization?${escapeHtml(query.toString())}" ${active ? 'aria-current="true"' : ''} data-partial>
+      <a class="pressure-case${active ? ' is-active' : ''}" href="${escapeHtml(caseHref(entry.caseId, browse))}" ${active ? 'aria-current="true"' : ''} data-partial>
         <strong>${escapeHtml(entry.summary)}</strong>
-        <span class="muted small">${caseStatus(entry)}</span>
+        <span class="muted small">${caseStatus(entry, timing)}</span>
+        ${!entry.acknowledgement && timing.dueAt ? `<span class="muted small">Due ${renderDeadline(timing.dueAt)}</span>` : ''}
       </a>`;
   }).join('');
   return `
-    <form class="stack" method="get" action="/organization">
+    <form class="stack" method="get" action="/organization" data-enhance="case-filter">
       <label class="field">
         <span>Search cases</span>
-        <input type="search" name="q" value="${escapeHtml(search)}" maxlength="120" />
+        <input type="search" name="q" value="${escapeHtml(q)}" maxlength="120" />
+      </label>
+      <label class="field">
+        <span>Acknowledgement status</span>
+        <select name="status">
+          <option value="">Any status</option>
+          ${Object.entries(CASE_QUEUE_FILTERS).map(([key, label]) => `<option value="${key}"${status === key ? ' selected' : ''}>${label}</option>`).join('')}
+        </select>
       </label>
       <div class="cta-row">
-        <button class="ghost tiny" type="submit">Search</button>
-        ${search ? '<a class="ghost tiny" href="/organization" data-partial>Clear search</a>' : ''}
+        <button class="ghost tiny" type="submit">Filter cases</button>
+        ${filtered ? '<a class="ghost tiny" href="/organization" data-partial>Clear filters</a>' : ''}
       </div>
     </form>
     <div class="pressure-case-list">
-      ${rows || `<p class="muted small">${search ? 'No cases match your search.' : 'No cases opened yet.'}</p>`}
+      ${rows || `<p class="muted small">${filtered ? 'No cases match your filters.' : 'No cases opened yet.'}</p>`}
     </div>
-    ${renderPager(pageInfo, { baseHref: '/organization', query: { q: search }, label: 'cases' })}`;
+    ${renderPager(pageInfo, { baseHref: '/organization', query: { q, status }, label: 'cases' })}`;
 }
 
 function renderSource(state, source) {
@@ -99,13 +113,13 @@ function renderSource(state, source) {
     </article>`;
 }
 
-function renderPromotion(state, source, draft) {
+function renderPromotion(state, source, draft, browse) {
   const choices = Object.entries(CASE_VOICE_TYPES).map(([key, label]) =>
     `<option value="${key}" ${draft.voiceType === key ? 'selected' : ''}>${escapeHtml(label)}</option>`
   ).join('');
   return `
     ${renderSource(state, source)}
-    <form class="stack" method="post" action="/organization">
+    <form class="stack" method="post" action="${escapeHtml(caseHref('', browse))}">
       <input type="hidden" name="intent" value="promote" />
       <input type="hidden" name="sourceId" value="${escapeHtml(source.id)}" />
       <label class="field">
@@ -123,6 +137,10 @@ function renderPromotion(state, source, draft) {
         <span>Consequence</span>
         <textarea name="consequence" rows="3" maxlength="500" required>${escapeHtml(draft.consequence || '')}</textarea>
       </label>
+      <label class="field">
+        <span>Acknowledge by (UTC, optional)</span>
+        <input type="datetime-local" name="acknowledgementDueAt" value="${escapeHtml(draft.acknowledgementDueAt || '')}" />
+      </label>
       <p class="muted small">This case is visible to signed-in users with posting access on this provider.</p>
       <div class="cta-row"><button class="cta" type="submit">Open case</button></div>
     </form>`;
@@ -130,20 +148,22 @@ function renderPromotion(state, source, draft) {
 
 // Case record: header (summary, voice type, state, review date, who opened it),
 // then the attributed source that stays canonical, then acknowledgement history.
-function renderCase(state, entry, source, draft) {
+function renderCase(state, entry, source, draft, { browse, now }) {
   const acknowledgement = entry.acknowledgement;
+  const timing = describeAcknowledgement(entry, now);
   const review = entry.reviewAt ? formatTimestamp(entry.reviewAt + 'T12:00:00') : '';
-  const opened = formatTimestamp(entry.createdAt);
-  const acknowledged = acknowledgement ? formatTimestamp(acknowledgement.at) : '';
+  const opened = formatUtcTimestamp(entry.createdAt);
+  const acknowledged = formatUtcTimestamp(acknowledgement?.at);
   return `
     <header class="case-heading stack">
       <div class="topic-meta">
-        <span class="pill ${entry.state === 'acknowledged' ? 'stance stance--support' : 'stance stance--question'}">${caseStatus(entry)}</span>
+        <span class="pill stance stance--${acknowledgement ? 'support' : timing.outcome === 'overdue' ? 'concern' : 'question'}">${caseStatus(entry, timing)}</span>
         <span class="pill ghost">${escapeHtml(CASE_VOICE_TYPES[entry.voiceType])}</span>
         ${review ? `<span class="pill ghost">Review on ${review}</span>` : ''}
       </div>
       <h2 id="case-title">${escapeHtml(entry.summary)}</h2>
       <p class="muted small">Opened by ${renderActorLabel(state, entry.createdBy)}${opened ? ` · <time datetime="${escapeHtml(entry.createdAt)}">${opened}</time>` : ''}</p>
+      ${timing.dueAt ? `<p class="small">Acknowledgement deadline ${renderDeadline(timing.dueAt)}</p>` : ''}
       <p>${escapeHtml(entry.consequence)}</p>
     </header>
     <section class="stack" aria-labelledby="case-source-title">
@@ -160,11 +180,12 @@ function renderCase(state, entry, source, draft) {
           <li>
             <p class="small"><strong>Acknowledged</strong> by ${renderActorLabel(state, acknowledgement.actorHash)}${acknowledged ? ` · <time datetime="${escapeHtml(acknowledgement.at)}">${acknowledged}</time>` : ''}</p>
             <p>${escapeHtml(acknowledgement.note)}</p>
+            ${timing.elapsedMs !== null ? `<p class="muted small">Acknowledged ${formatElapsed(timing.elapsedMs)} after opening${deadlineOutcome(timing)}.</p>` : ''}
             ${review ? `<p class="muted small">Review on ${review}</p>` : ''}
           </li>
         </ol>` : `
         <p class="muted small">No one has acknowledged this case yet. Record receipt and when to revisit it. Assigning an owner is a separate step.</p>
-        <form class="stack" method="post" action="/organization">
+        <form class="stack" method="post" action="${escapeHtml(caseHref('', browse))}">
           <input type="hidden" name="intent" value="acknowledge" />
           <input type="hidden" name="caseId" value="${escapeHtml(entry.caseId)}" />
           <label class="field">
@@ -180,6 +201,26 @@ function renderCase(state, entry, source, draft) {
     </section>`;
 }
 
-function caseStatus(entry) {
-  return entry.state === 'acknowledged' ? 'Acknowledged' : 'Awaiting acknowledgement';
+function caseStatus(entry, { outcome }) {
+  if (entry.acknowledgement) return 'Acknowledged';
+  return outcome === 'overdue' ? 'Acknowledgement overdue' : 'Awaiting acknowledgement';
+}
+
+function renderDeadline(iso) {
+  return `<time datetime="${escapeHtml(iso)}">${formatUtcTimestamp(iso)}</time>`;
+}
+
+function deadlineOutcome({ outcome }) {
+  if (outcome === 'late') return ' · after the deadline';
+  return outcome === 'on-time' ? ' · within the deadline' : '';
+}
+
+function formatElapsed(elapsedMs) {
+  const minutes = Math.floor(elapsedMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const units = [[Math.floor(hours / 24), 'day'], [hours % 24, 'hour'], [minutes % 60, 'minute']];
+  return units
+    .filter(([count]) => count > 0)
+    .map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`)
+    .join(' ') || 'less than a minute';
 }

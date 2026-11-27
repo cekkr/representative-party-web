@@ -240,3 +240,81 @@ test('member write refusals reach an ordinary form as a page notice, not JSON', 
   const reload = await fetchText(`${baseUrl}/discussion?q=liste`);
   assert.doesNotMatch(reload.text, /id="page-notice"/);
 });
+
+test('ordinary proposal validation keeps form values and context without writing the draft', async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const giulia = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  const sofia = await createVerifiedSession(baseUrl, { pidHash: 'sofia-bianchi' });
+  const group = await browserPost(`${baseUrl}/groups`, { name: 'Waiting Lists Workshop' }, giulia);
+  const groupId = new URL(group.location, baseUrl).searchParams.get('group');
+  assert.ok(groupId);
+  assert.equal((await postForm(`${baseUrl}/groups/policy`, {
+    groupId, lanePetitions: 'on', lanesVisibility: 'members',
+  }, giulia)).status, 200);
+
+  const marker = 'Review the <CUP> sample & criteria';
+  const fields = { groupId, browseGroup: groupId, browseSearch: 'intramoenia', browseStage: 'draft',
+    topic: 'Healthcare / Waiting lists', title: 'Conditional intramoenia', summary: ' ', problem: marker };
+  const rejected = await browserPost(`${baseUrl}/petitions`, fields, giulia);
+  assert.equal(rejected.response.status, 400);
+  assert.match(rejected.response.headers.get('content-type'), /^text\/html/);
+  assert.equal(rejected.response.headers.get('cache-control'), 'no-store');
+  assert.equal(rejected.flash, '');
+  const createHtml = await rejected.response.text();
+  assert.match(createHtml, /Waiting Lists Workshop/);
+  assert.match(createHtml, /No proposals yet/);
+  assert.match(createHtml, /value="Conditional intramoenia"/);
+  assert.match(createHtml, /name="summary"[^>]+aria-invalid="true" aria-describedby="proposal-create-errors" autofocus/);
+  assert.match(createHtml, /Review the &lt;CUP&gt; sample &amp; criteria/);
+  assert.doesNotMatch(createHtml, /Review the <CUP>/);
+
+  const saved = await browserPost(`${baseUrl}/petitions`, { ...fields, summary: 'Use the PNGLA priority windows.' }, giulia);
+  assert.equal(saved.response.status, 303);
+  const proposal = new URL(saved.location, baseUrl);
+  const petitionId = proposal.searchParams.get('proposal');
+  assert.equal(proposal.searchParams.get('group'), groupId);
+  assert.ok(petitionId);
+
+  const revision = { petitionId, title: ' ', summary: 'Test a 20% cap.', note: marker, browseSearch: 'intramoenia', browsePage: '2' };
+  const enhanced = await postForm(`${baseUrl}/petitions/update`, revision, { ...giulia, partial: true });
+  assert.equal(enhanced.status, 400);
+  assert.deepEqual(await enhanced.json(), { error: 'missing_fields', message: 'Title and summary are required.' });
+  const revised = await browserPost(`${baseUrl}/petitions/update`, revision, giulia);
+  assert.equal(revised.response.status, 400);
+  const revisionHtml = await revised.response.text();
+  assert.match(revisionHtml, /Revisions: 1/);
+  assert.match(revisionHtml, /name="title"[^>]+aria-invalid="true" aria-describedby="proposal-revision-errors" autofocus/);
+  assert.match(revisionHtml, /name="summary"[^>]*>Test a 20% cap\./);
+  assert.match(revisionHtml, /name="browsePage" value="2"/);
+
+  const withheld = await browserPost(`${baseUrl}/petitions/update`, revision, sofia);
+  assert.equal(withheld.response.status, 303);
+  const inaccessible = await follow(baseUrl, withheld, sofia);
+  assert.doesNotMatch(inaccessible.text, /Conditional intramoenia|Test a 20% cap/);
+
+  const discussion = await postForm(`${baseUrl}/petitions/comment`, {
+    petitionId, content: 'Is the sample representative?', stance: 'question', factCheck: 'yes',
+  }, giulia);
+  const parentId = (await discussion.text()).match(/id="proposal-note-([^"]+)"/)?.[1];
+  assert.ok(parentId);
+  const contribution = { petitionId, argumentParentId: parentId, argumentTitle: marker, factCheck: 'yes',
+    stance: 'concern', content: ' ', discussionLayout: 'threads', discussionStance: 'question', discussionFactCheck: 'open' };
+  const refused = await browserPost(`${baseUrl}/petitions/comment`, contribution, giulia);
+  assert.equal(refused.response.status, 400);
+  const replyHtml = await refused.response.text();
+  assert.match(replyHtml, /Replying to .*Is the sample representative\?/);
+  assert.match(replyHtml, /name="argumentParentId" value="[^"]+"/);
+  assert.match(replyHtml, /name="content"[^>]+aria-describedby="proposal-contribution-errors" autofocus/);
+  assert.match(replyHtml, /name="discussionStance" value="question"/);
+  assert.match(replyHtml, /name="discussionFactCheck" value="open"/);
+  assert.match(replyHtml, /name="stance" value="concern" checked/);
+  assert.match(replyHtml, /name="factCheck" value="yes" checked/);
+  assert.equal((replyHtml.match(/id="proposal-note-/g) || []).length, 1);
+
+  const posted = await browserPost(`${baseUrl}/petitions/comment`, { ...contribution, content: 'Include the survey method.' }, giulia);
+  const destination = new URL(posted.location, baseUrl);
+  assert.equal(destination.searchParams.get('layout'), 'threads');
+  assert.equal(destination.searchParams.get('group'), groupId);
+  assert.match((await follow(baseUrl, posted, giulia)).text, /Include the survey method/);
+});

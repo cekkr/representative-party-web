@@ -98,10 +98,10 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   assert.match(html, /Use the published CUP data/);
   const publicInbox = await outsiderInbox();
   assert.match(publicInbox.text, /Conditional intramoenia/);
-  // The row names the proposal and its lane before the reader opens it.
-  // The mention already quotes the title, so the line keeps only lane and topic.
+  // The inbox derives the title and lane from the readable source, and opens the exact note.
+  assert.match(publicInbox.text, /<h3 class="notification-title"><a [^>]+>Conditional intramoenia<\/a><\/h3>/);
   assert.match(publicInbox.text, /<p class="notification-scope muted small">Public Healthcare Circle · Public lane · general<\/p>/);
-  assert.match(publicInbox.text, new RegExp(`group=${groupId}&amp;proposal=${petitionId}&amp;view=discussion`));
+  assert.match(publicInbox.text, new RegExp(`group=${groupId}&amp;proposal=${petitionId}&amp;view=discussion#proposal-note-`));
   assert.doesNotMatch(html, /Unauthorized (?:edit|reply)/);
   const open = await write('status', { status: 'open', confirmFreeze: 'on' }, moderator);
   const ballotUrl = new URL(proposalUrl);
@@ -118,7 +118,7 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   assert.equal((await setLane('members', true)).status, 200);
   const restrictedInbox = await outsiderInbox();
   assert.match(restrictedInbox.text, /The proposal is unavailable from this inbox/);
-  assert.doesNotMatch(restrictedInbox.text, /Conditional intramoenia|Open proposal|Public Healthcare Circle|notification-scope/);
+  assert.doesNotMatch(restrictedInbox.text, /Conditional intramoenia|Open note|Open proposal|Public Healthcare Circle|notification-scope/);
 
   assert.equal((await setLane('members', false)).status, 200);
   const close = await write('status', { status: 'closed' }, moderator);
@@ -133,4 +133,41 @@ test('proposal workspaces, writes and alerts use the stored group lane', async (
   assert.equal(moved.response.redirected, true);
   assert.equal(new URL(moved.response.url).searchParams.get('group'), null);
   assert.match(moved.text, /Use the published CUP data/);
+});
+
+test('proposal reply alerts name the matching note and respect each member’s preferences', async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const giulia = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  const sofia = await createVerifiedSession(baseUrl, { pidHash: 'sofia-bianchi' });
+  const marco = await createVerifiedSession(baseUrl, { pidHash: 'marco-deluca' });
+  for (const [actor, handle] of [[giulia, 'giulia.ferrero'], [sofia, 'sofia.bianchi']]) {
+    assert.equal((await postForm(`${baseUrl}/profile`, { intent: 'handle', handle }, actor)).status, 200);
+  }
+  const draft = await postForm(`${baseUrl}/petitions`, { title: 'Conditional intramoenia', summary: 'Check waiting lists first.' }, giulia);
+  const petitionId = new URL(draft.url).searchParams.get('proposal');
+  assert.ok(petitionId);
+  const comment = (actor, fields) => postForm(`${baseUrl}/petitions/comment`, { petitionId, ...fields }, actor);
+  const inbox = (actor) => fetchText(`${baseUrl}/notifications`, { headers: { Cookie: actor.cookie } }).then(({ text }) => text);
+  const parent = await comment(sofia, { content: 'Healthcare organization is a regional competence.', argumentTitle: 'Regional competence' });
+  assert.equal(parent.status, 200);
+  const argumentParentId = (await parent.text()).match(/id="proposal-note-([^"]+)"/)?.[1];
+  assert.ok(argumentParentId);
+
+  const reply = await comment(marco, { argumentParentId, content: 'Use the national platform, @sofia.bianchi and @giulia.ferrero.' });
+  const replyIds = [...(await reply.text()).matchAll(/id="(proposal-note-[^"]+)"/g)].map((match) => match[1]);
+  const replyAnchor = replyIds.find((id) => id !== `proposal-note-${argumentParentId}`);
+  assert.ok(replyAnchor);
+  const sofiaInbox = await inbox(sofia);
+  assert.match(sofiaInbox, /Reply to your proposal note/);
+  assert.doesNotMatch(sofiaInbox, /Mention in a proposal|>Proposal comment</);
+  const noteHref = `view=discussion#${replyAnchor}`;
+  assert.ok(sofiaInbox.includes(noteHref));
+  const giuliaInbox = await inbox(giulia);
+  assert.match(giuliaInbox, /Mention in a proposal/);
+  assert.equal(giuliaInbox.split(noteHref).length - 1, 1, 'a mention on your own proposal creates one alert');
+
+  assert.equal((await postForm(`${baseUrl}/notifications/preferences`, {}, sofia)).status, 200);
+  assert.equal((await comment(marco, { argumentParentId, content: 'See the monitoring plan, @sofia.bianchi.' })).status, 200);
+  assert.equal((await inbox(sofia)).match(/Reply to your proposal note/g)?.length, 1);
 });

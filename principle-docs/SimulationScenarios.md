@@ -556,6 +556,11 @@ must report it as such.
 
 ## A.5 Act 3 — A proposal earns its way to a vote
 
+**A3.1/validation** `@giulia.ferrero` — `POST /petitions` with JavaScript off — **[drive]**
+→ the ALPI draft with a whitespace-only summary keeps its title, outline,
+and evidence on the form. The Summary field names what needs correction.
+Giulia then supplies the summary in **A3.1**.
+
 **A3.1** `@giulia.ferrero` — `POST /petitions` — **[drive]**
 ```
 title=Conditional intramoenia: an ALPI cap wherever PNGLA windows are missed
@@ -623,6 +628,19 @@ read loop as three interactions by two agents.
 `content=The survey covers 14 health authorities out of more than 100: is that a sufficient sample for a national cap? I request a review of the sampling method.`
 → a fact-check request on a specific claim, not a vibe.
 
+**A3.5/evidence** `@giulia.ferrero` filters Discussion by Open fact checks and
+replies to Valentina with the sampling method — **[drive]**
+→ the evidence stays in the request’s thread. The sample documents the
+participating health authorities.
+
+**A3.5/review** `@elena.rossi` opens the request from the filtered proposal
+queue and records the sampling limitation with an evidence link — **[drive]**
+→ the note carries Elena’s review and the linked method. Giulia’s revised
+proposal and the later ballot retain their existing revision history.
+
+**A3.5/inbox** `@valentina.sanna` opens the review alert — **[drive]**
+→ the inbox opens the same request with the attributed review visible.
+
 **A3.6** `@sofia.bianchi` — `POST /petitions/comment` — `stance=concern`, `argumentTitle=Regional competence` — **[drive]**
 `content=Healthcare organization is a regional competence under Title V: a national cap by specialty risks a conflict of competences. The realistic lever is national monitoring plus recovery plans, not a uniform constraint.`
 → a concern with a title members can find in Discussion.
@@ -632,6 +650,9 @@ read loop as three interactions by two agents.
 → the form names Regional competence. After posting, Marco returns to Threads
 and the reply sits beneath Sofia's concern with a link to her note.
 
+**A3.9/inbox** `@sofia.bianchi` — opens the reply alert in `/notifications` — **[drive]**
+→ the alert opens Marco’s exact reply on the waiting-list proposal.
+
 **A3.11** `@giulia.ferrero` — `POST /petitions/update` — **[drive]**
 `risks` and `implementationPlan` revised to answer **A3.4** (institutional-activity
 incentives funded before the cap bites) and **A3.5** (sampling method annexed).
@@ -640,9 +661,10 @@ economist's cap revision → author's response to the concerns. That chain *is*
 the deliberative workbench thesis (§4.3); a fixture without it shows a comment
 box, not deliberation.
 
-**A3.7** `@elena.rossi` — `POST /petitions/status` — `status=vote`, `confirmFreeze=yes` — **[drive]**
+**A3.7** `@elena.rossi` — `POST /petitions/status` — `status=vote`, `confirmFreeze=yes`, `scheduleClose=yes` — **[drive]**
 → the text freezes, **attributed to her, with a revision id**. Votes are cast
-against text that cannot move underneath them. The author cannot do this
+against text that cannot move underneath them. Ballot publishes the scheduled
+UTC cutoff seven days after opening. The author cannot do this
 (verified: `/petitions/status` requires `moderate`).
 
 **A3.8** members — `POST /petitions/vote` — `choice=yes|no|abstain|auto` — **[drive]**
@@ -755,6 +777,13 @@ Join, his ballot history stays (cast votes are facts), and no recommendation
 reaches him again. Luca sees the Join action after leaving. Irene checks that
 Activity keeps his original join and shows his departure. The roster history
 follows the roster’s current read policy.
+
+**A5.9** `@tommaso.ricci` replies to `@nadia.hamdi` in the Waiting Lists Workshop
+discussion — **[drive]**
+→ Nadia opens the exact reply from her inbox. Sofia approves moving the
+conversation to the Public Healthcare Circle. Irene opens Tommaso’s reply from
+his People Activity in the parent lane. Sofia's branch role alone cannot open
+the parent lane.
 
 ## A.8 Act 6 — Liquid delegation, and being able to read it
 
@@ -997,9 +1026,8 @@ safeguard · constraint · observer.
 ## B.3 The cases
 
 Four cases, one per voice type and one per visibility level — the matrix the
-interface claims to support. These map onto `ORGANIZATION_TEMPLATE_CASES` in
-`src/modules/organization/organizationTemplate.js`, field for field, and are
-intended to **replace** the current care-cooperative placeholders. Each carries
+interface claims to support. These are the four entries in
+`src/modules/organization/previewCases.js`. Each has a preview URL and carries
 its realtà di riferimento.
 
 ### B-1 `boarding-pronto-soccorso` — Fundamental need — Role-visible
@@ -1129,12 +1157,9 @@ already, visibly, the one explaining it.
 
 **B1.4** `@r.ferrara` — `POST /discussion`, topic `pronto-soccorso`, `stance=neutral` — **[drive]**
 `content=Received and logged. I am taking this to the admissions-flow group with the medical directorate: a response by Monday 12:00, with an owner and scope. In the meantime, report EVERY weekend, even if it feels repetitive — recurrence IS the data.`
-→ acknowledgement with a stated boundary, as a message anyone can read. The
-*tracked* response boundary (a field with a clock on it) stays **[design]**;
-the social fact of the promise is replayable today.
-→ note for the kernel's own backlog: `/discussion` is flat — the acknowledgement
-cannot thread under the signal it answers. Scenario B is the deployment that
-makes that gap visible (logged in `OPTIMIZATIONS.md`).
+→ acknowledgement with a stated boundary, as a message anyone can read. A
+tracked outbound reply deadline stays **[design]**. The live case path below
+tracks the separate acknowledgement clock.
 
 ### B2 — A message becomes a case
 
@@ -1148,12 +1173,20 @@ renders verbatim beside every added layer.
 `@n.calabrese` discussion post in **B1.3** — **[drive]**
 → `POST /organization`, `intent=promote`. The first boarding post stays in
 the shared feed. The case renders the same author, text, and evidence from the
-source id. A repeated promotion opens the existing case.
+source id. Ferrara can supply the acknowledgement deadline in UTC. A repeated
+promotion opens the same case with its initial deadline.
+
+**B2.3/overdue** `@r.ferrara` — `GET /organization?status=overdue` after the
+deadline — **[drive]**
+→ the unacknowledged boarding case appears in the filtered queue and shows
+the deadline on its record.
 
 **B2.4** `@r.ferrara` records an acknowledgement and a review date —
 **[drive]**
 → `POST /organization`, `intent=acknowledge`. The case records who acknowledged
-it and when to revisit it. The acknowledgement and source survive a restart.
+it and when to revisit it. The acknowledged case leaves the overdue queue.
+The record shows elapsed time since opening and whether receipt met the
+deadline. The acknowledgement and source survive a restart.
 The end-to-end assertions live in `tests/organization-cases.test.js` and use a
 separate provider store.
 
@@ -1320,10 +1353,11 @@ be written:
   `/profile`) — which is where **B1.3**, **B1.4**, and **B5.3** live as real,
   replayable content today. Each toggle and message is a separate trace event.
 - **[drive]** — the attributed discussion case path at `/organization`
-  (**B2.3**, **B2.4**) with case search and durable review dates.
-- **[fixture]** — `/organization?view=preview` renders the illustrative inbox
-  and layers from `ORGANIZATION_TEMPLATE_CASES`. Replacing the older examples
-  with **B-1…B-4** remains on the preview backlog.
+  (**B2.3**, **B2.4**) with case search, an overdue queue, acknowledgement
+  timing, and durable review dates.
+- **[fixture]** — `/organization?view=preview` renders **B-1…B-4** with links
+  for each case and selected layer. The pressure view shows B-1's aggregate
+  components, and the organizational mirror compares its two flows.
 - **[design]** — inbound email promotion, timed outbound response boundaries,
   protected relay, commitments, authority grants, funds records, mediation,
   and impact reviews.
@@ -1375,14 +1409,15 @@ the doc keeps those as case descriptors.
 | Petition drafting + structured outline | A3.1, A3.12, A3.15 | — (deliberately off) |
 | Revisions + diffs (deliberation → text) | A3.2, A3.11 | — |
 | Signatures → quorum / below-quorum persistence | A3.3, A3.14, A3.16 | — |
-| Stance-tagged deliberation + fact-check | A3.4–A3.6 | — |
-| Threaded proposal discussion and rebuttal | A3.6 + A3.9 | — |
+| Stance-tagged deliberation, evidence replies, fact-check review and inbox | A3.4–A3.6, A3.5/evidence, A3.5/review, A3.5/inbox | — |
+| Threaded proposal discussion, rebuttal and reply alert | A3.6, A3.9, A3.9/inbox | — |
 | Notification preferences + observed read loop | A3.10/preferences, A3.10/observe, A3.10/read | — |
 | Pre-vote freeze (attributed) | A3.7 | — |
 | Signed vote envelopes + dissent in tally | A3.8 | — |
 | Groups + policy (vote vs priority modes) | A5.1–A5.3, A4.3–A4.4 | — |
 | Ranked elections decided on transfers | A5.4–A5.6 | — |
 | Group leave | A5.8 | — |
+| Group Discussion reply, alert, and move | A5.9 | — |
 | Topic-scoped delegation | A6.1–A6.2 | — |
 | Transitive chains | A6.3 | — |
 | Delegation conflict prompt (vs election winner) | A6.5 | — |
@@ -1419,7 +1454,7 @@ the doc keeps those as case descriptors.
   `scripts/seed-demo.js` first. A seeded store is useful for manual exploration
   and screenshots, but it cannot pass this execution contract.
 - `scripts/party-journeys.js` is the current Scenario A browser walkthrough and
-  the source of the 23 walkthrough captures in `md-assets/party/`. Refresh them
+  the source of the 24 walkthrough captures in `md-assets/party/`. Refresh them
   with `npm run screenshots:readme`, which uses a temporary strict-Circle store. It drives
   A1 (arrival, roles, the A.0 constitution, delegate bios), A2 (discussion,
   forum, social), A3 (proposal, revision, quorum, argument map, the revision that

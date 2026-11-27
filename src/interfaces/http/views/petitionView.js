@@ -1,5 +1,5 @@
 import { escapeHtml } from '../../../shared/utils/text.js';
-import { formatTimestamp } from '../../../shared/utils/time.js';
+import { formatTimestamp, formatUtcTimestamp } from '../../../shared/utils/time.js';
 import {
   getCommentStanceLabel,
   listCommentStances,
@@ -22,11 +22,16 @@ import {
   tallyVotes,
 } from '../../../modules/delegation/delegatedBallots.js';
 import { resolveDelegation } from '../../../modules/delegation/delegation.js';
+import { getGovernanceSettings } from '../../../modules/governance/constitution.js';
 import { canPostToGroupLane } from '../../../modules/groups/groupScope.js';
 import { canonicalizeTopicKey } from '../../../modules/topics/topicMatch.js';
-import { proposalBrowseHref, proposalHref, resolveProposalScope } from '../../../modules/petitions/proposalLinks.js';
+import { proposalBrowseHref, proposalHref, proposalNoteFragment, resolveProposalScope } from '../../../modules/petitions/proposalLinks.js';
+import { readFactCheck } from '../../../modules/petitions/factChecks.js';
+import { renderFactCheckBadge, renderFactCheckFilter, renderFactCheckReview } from '../../../modules/petitions/http/factCheckView.js';
+import { proposalFormAttributes, proposalFormValue, renderProposalFormErrors } from '../../../modules/petitions/http/proposalFormFeedback.js';
 import { describePromotionTrail } from '../../../modules/groups/promotion.js';
-import { describeProposalWindow, listProposalsPastWindow } from '../../../modules/petitions/windows.js';
+import { describeProposalWindow, listProposalsPastWindow, normalizeProposalStage as normalizeStage } from '../../../modules/petitions/windows.js';
+import { hasProposalVotingEnded, isProposalVotingOpen, SCHEDULE_ACTOR, scheduledVoteCutoff } from '../../../modules/petitions/voteTiming.js';
 
 const MAX_INDENTED_REPLY_DEPTH = 2;
 
@@ -48,7 +53,7 @@ export function renderProposalCollection(proposals, { state, signatures, comment
     const signatureCount = signatureCounts.get(proposal.id)?.count || 0;
     return `
       <li>
-        <article class="discussion record-card record-card--${normalizeStage(proposal.status)}" id="petition-${escapeHtml(proposal.id)}">
+        <article class="discussion record-card record-card--${visibleStage(proposal)}" id="petition-${escapeHtml(proposal.id)}">
           <header>
             <div class="topic-meta">${renderProposalStage(proposal)}${renderPreviewPill(proposal)}${renderIssuerPill(proposal)}</div>
             <h3><a href="${escapeHtml(proposalHref(proposal, browse))}" data-partial>${escapeHtml(proposal.title)}</a></h3>
@@ -110,11 +115,12 @@ export function renderProposalBrowseFields(browse) {
 
 export function renderProposalWorkspace(proposal, options) {
   const {
-    state, person, scope, browse, view, stance = '', layout = '', reply = '', signatures, comments, votes,
-    allowEditing, allowSigning, allowCommenting, allowVoting, canVote, canModerate,
+    state, person, scope, browse, view, stance = '', layout = '', reply = '', factCheck = '', signatures, comments, votes,
+    allowEditing, allowSigning, allowCommenting, allowFactCheckReview, allowVoting, canVote, canModerate, formError,
   } = options;
   const revisions = Array.isArray(proposal.versions) ? proposal.versions : [];
-  const stage = normalizeStage(proposal.status);
+  const now = Date.now();
+  const stage = visibleStage(proposal, now);
   const signature = buildSignatureBuckets(signatures, person).get(proposal.id) || { count: 0, signed: false };
   const href = (target) => escapeHtml(proposalHref(proposal, { ...browse, view: target }));
   const formFields = `<input type="hidden" name="petitionId" value="${escapeHtml(proposal.id)}" />${renderProposalBrowseFields(browse)}`;
@@ -140,9 +146,11 @@ export function renderProposalWorkspace(proposal, options) {
   let content;
   let action = '';
   if (view === 'discussion') {
-    const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, ...options }));
+    const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, factCheck, ...options }));
     const canComment = allowCommenting && stage !== 'closed';
-    content = renderDiscussionBlock(proposal, comments, state, { canComment, formFields, stance, layout, reply, discussionHref });
+    content = renderDiscussionBlock(proposal, comments, state, {
+      canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref, formError,
+    });
     if (canComment) {
       action = `<a class="cta" href="#proposal-comment">${reply ? 'Go to the form' : 'Add a contribution'}</a>`;
     }
@@ -150,8 +158,7 @@ export function renderProposalWorkspace(proposal, options) {
     content = renderRevisionHistory(proposal, state, href);
     if (ballotAvailable) action = `<a class="ghost" href="${href('ballot')}" data-partial>Open ballot</a>`;
   } else if (view === 'ballot') {
-    const votingOpen = stage === 'vote' && allowVoting;
-    const now = Date.now();
+    const votingOpen = isProposalVotingOpen(proposal, now) && allowVoting;
     const resolution = resolveMyBallot(state, proposal, buildPetitionVoteIndex(votes), person, now);
     const tally = tallyVotes(state, votes, { now }).get(proposal.id) ||
       { yes: 0, no: 0, abstain: 0, pending: 0, lapsed: 0, delegated: 0, unresolved: 0 };
@@ -206,9 +213,9 @@ export function renderProposalWorkspace(proposal, options) {
           ${formFields}<button type="submit" class="ghost">Sign proposal</button>
         </form>` : ''}
         <p><a href="${href('history')}" data-partial>Version history</a> <span class="muted small">· Revisions: ${revisions.length}</span></p>
-        ${renderDraftUpdateForm(proposal, { allowEditing, canEdit: allowEditing && isEditableStage(proposal.status), actorLabelPlural: options.actorLabelPlural, formFields })}
+        ${renderDraftUpdateForm(proposal, { allowEditing, canEdit: allowEditing && isEditableStage(proposal.status), actorLabelPlural: options.actorLabelPlural, formFields, formError })}
         ${renderReviewPrompt(proposal, revisions)}
-        ${canModerate ? renderModerationForm(proposal, state, formFields) : ''}
+        ${canModerate ? renderModerationForm(proposal, state, formFields, allowVoting) : ''}
         ${promoteControl}
       </section>
     `;
@@ -231,8 +238,12 @@ export function renderProposalWorkspace(proposal, options) {
 }
 
 export function renderProposalStage(proposal) {
-  const stage = normalizeStage(proposal.status);
+  const stage = visibleStage(proposal);
   return `<span class="pill stage stage--${stage}">${formatStageLabel(stage)}</span>`;
+}
+
+function visibleStage(proposal, now) {
+  return hasProposalVotingEnded(proposal, now) ? 'closed' : normalizeStage(proposal.status);
 }
 
 function renderProposalByline(proposal, state) {
@@ -293,7 +304,7 @@ function resolveMyBallot(state, petition, voteIndex, person, now) {
   const byAuthor = voteIndex.get(petition.id);
   const myVote = byAuthor?.get(person.pidHash);
   if (!myVote) return null;
-  return resolveVoteChoice(state, myVote, { byAuthor, now });
+  return resolveVoteChoice(state, myVote, { byAuthor, now, voteCutoff: scheduledVoteCutoff(petition) });
 }
 
 // The member's own standing on this proposal: a delegated ballot has to say who holds it,
@@ -317,8 +328,8 @@ function renderBallotSelect(resolution, allowDelegation) {
             </select>`;
 }
 
-function renderTimeValue(iso) {
-  const label = formatTimestamp(iso);
+function renderTimeValue(iso, { includeTime = false } = {}) {
+  const label = includeTime ? formatUtcTimestamp(iso) : formatTimestamp(iso);
   return label ? `<time datetime="${escapeHtml(iso)}">${escapeHtml(label)}</time>` : '';
 }
 
@@ -326,8 +337,7 @@ function pluralDays(count) {
   return `${count} day${count === 1 ? '' : 's'}`;
 }
 
-// One window line: its length, the guidance date, and how far along it is.
-// `closer` names who acts when it passes, because nothing acts automatically.
+// One advisory window line: its length, guidance date, and how far along it is.
 function renderWindowValue(window, closer) {
   if (!window?.windowDays) return `None set. ${closer}`;
   if (!window.known) return `${pluralDays(window.windowDays)}, measured from when this stage opened, which was not recorded. ${closer}`;
@@ -337,8 +347,7 @@ function renderWindowValue(window, closer) {
   return `${pluralDays(window.windowDays)}, until ${renderTimeValue(window.dueAt)}${remaining}. ${closer}`;
 }
 
-// Discussion has its own published window. Like the vote window it is
-// guidance: a moderator opens voting or returns the draft.
+// Discussion uses the published guidance for when a moderator reviews it.
 function renderDiscussionTiming(state, proposal, stage, now = Date.now()) {
   if (stage !== 'discussion') return '';
   const window = describeProposalWindow(state, proposal, now);
@@ -351,28 +360,33 @@ function renderDiscussionTiming(state, proposal, stage, now = Date.now()) {
         </dl>`;
 }
 
-// When voting opened and closed, and the constitution's windows that apply to it.
-// The vote window is published guidance: a moderator closes voting, so the page
-// says so rather than implying an automatic deadline.
 function renderBallotTiming(state, proposal, stage, now = Date.now()) {
   if (stage !== 'vote' && stage !== 'closed') return '';
   const rows = [];
   const openedAt = proposal.freeze?.frozenAt;
+  const voteCutoff = scheduledVoteCutoff(proposal);
   if (openedAt) rows.push(['Voting opened', renderTimeValue(openedAt)]);
   if (stage === 'closed') {
-    const closedBy = proposal.closedBy && proposal.closedBy !== 'anonymous'
-      ? ` by ${renderActorLabel(state, proposal.closedBy, { showHash: false })}`
-      : '';
-    rows.push(['Voting closed', proposal.closedAt
-      ? `${renderTimeValue(proposal.closedAt)}${closedBy}`
-      : 'Closed before closing times were recorded']);
+    if (voteCutoff !== null && (!proposal.closedAt || proposal.closedBy === SCHEDULE_ACTOR)) {
+      rows.push(['Voting closed', `${renderTimeValue(proposal.scheduledCloseAt, { includeTime: true })} as scheduled`]);
+    } else {
+      const closedBy = proposal.closedBy && proposal.closedBy !== 'anonymous'
+        ? ` by ${renderActorLabel(state, proposal.closedBy, { showHash: false })}`
+        : '';
+      rows.push(['Voting closed', proposal.closedAt
+        ? `${renderTimeValue(proposal.closedAt)}${closedBy}`
+        : 'Closed before closing times were recorded']);
+    }
+  } else if (voteCutoff !== null) {
+    rows.push(['Scheduled close', `${renderTimeValue(proposal.scheduledCloseAt, { includeTime: true })}. Voting closes automatically.`]);
   } else {
     rows.push(['Vote window', renderWindowValue(describeProposalWindow(state, proposal, now), 'A moderator closes voting.')]);
   }
   const delegateDays = getDelegateVoteWindowDays(state);
-  rows.push(['Delegate window', delegateDays
-    ? `${delegateDays} day${delegateDays === 1 ? '' : 's'} to vote a ballot handed to a delegate`
-    : 'No deadline for delegated ballots']);
+  const delegateWindow = delegateDays
+    ? `${pluralDays(delegateDays)} to vote a ballot handed to a delegate${voteCutoff === null ? '' : ', up to the voting cutoff'}`
+    : voteCutoff === null ? 'No deadline for delegated ballots' : 'Delegates can vote until voting closes';
+  rows.push(['Delegate window', delegateWindow]);
   return `
         <dl class="ballot-timing" aria-label="Voting timeline">
           ${rows.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join('')}
@@ -399,6 +413,10 @@ function renderDelegationPreview(state, person, proposal, scope) {
           so they cannot hold this ballot. Choose a vote yourself.</p>`;
   }
   const days = getDelegateVoteWindowDays(state);
+  const scheduled = scheduledVoteCutoff(proposal) !== null;
+  const deadline = days
+    ? `They have ${pluralDays(days)} to vote${scheduled ? ', up to the voting cutoff' : ''}.`
+    : scheduled ? 'They can vote until voting closes.' : 'There is no deadline for them to vote.';
   const matched = labelMatchedTopic(delegation.matchedTopic || delegation.topic || proposal.topic || 'general', topicLabel);
   const forwarded = delegation.transitive && delegation.immediateDelegateHash !== delegation.delegateHash
     ? ` through ${renderActorLabel(state, delegation.immediateDelegateHash, { showHash: false })}`
@@ -406,8 +424,8 @@ function renderDelegationPreview(state, person, proposal, scope) {
   return `
         <p class="muted small ballot-delegation">Handing this ballot to your delegate gives it to ${holder}${forwarded}
           under your <strong>${escapeHtml(matched)}</strong> delegation.
-          ${days ? `They have ${days} day${days === 1 ? '' : 's'} to vote.` : 'There is no deadline for them to vote.'}
-          You can vote yourself at any time to override.</p>`;
+          ${deadline}
+          You can vote yourself ${scheduled ? 'before voting closes' : 'at any time'} to override.</p>`;
 }
 
 // A delegation is stored under the key the member typed, lowercased. When it is
@@ -498,28 +516,39 @@ function buildSignatureBuckets(signatures = [], person) {
   return buckets;
 }
 
-function renderModerationForm(petition, state, formFields) {
+function renderModerationForm(petition, state, formFields, allowVoting) {
   const status = petition.status === 'open' ? 'vote' : petition.status;
   const frozenAt = formatTimestamp(petition.freeze?.frozenAt);
   const frozenBy = petition.freeze?.frozenBy ? `@${resolveHandleForHash(state, petition.freeze.frozenBy)}` : '';
   const freezeNote = frozenAt ? `<p class="muted small">Frozen at ${escapeHtml(frozenAt)} ${frozenBy ? `by ${escapeHtml(frozenBy)}` : ''}.</p>` : '';
+  const { voteWindowDays } = getGovernanceSettings(state);
+  const schedule = allowVoting && status !== 'vote' && voteWindowDays ? `
+      <input type="hidden" name="scheduleWindowDays" value="${voteWindowDays}" />
+      <label class="field checkbox">
+        <input type="checkbox" name="scheduleClose" value="yes" />
+        <span>When opening voting, close it automatically after ${pluralDays(voteWindowDays)}</span>
+      </label>` : '';
   return `
-    <form class="form-inline" method="post" action="/petitions/status" data-enhance="petitions">
-        ${formFields}
-      <label>Status
-        <select name="status">
-          <option value="draft" ${status === 'draft' ? 'selected' : ''}>draft</option>
-          <option value="discussion" ${status === 'discussion' ? 'selected' : ''}>discussion</option>
-          <option value="vote" ${status === 'vote' ? 'selected' : ''}>vote</option>
-          <option value="closed" ${status === 'closed' ? 'selected' : ''}>closed</option>
-        </select>
-      </label>
-      <label>Quorum <input name="quorum" value="${petition.quorum || 0}" size="4" /></label>
+    <form class="stack" method="post" action="/petitions/status" data-enhance="petitions">
+      ${formFields}
+      <div class="form-grid">
+        <label class="field">
+          <span>Status</span>
+          <select name="status">
+            <option value="draft" ${status === 'draft' ? 'selected' : ''}>draft</option>
+            <option value="discussion" ${status === 'discussion' ? 'selected' : ''}>discussion</option>
+            <option value="vote" ${status === 'vote' ? 'selected' : ''}>vote</option>
+            <option value="closed" ${status === 'closed' ? 'selected' : ''}>closed</option>
+          </select>
+        </label>
+        <label class="field"><span>Quorum</span><input name="quorum" value="${petition.quorum || 0}" size="4" /></label>
+      </div>
       <label class="field checkbox">
         <input type="checkbox" name="confirmFreeze" value="yes" />
         <span>Confirm freeze before opening vote</span>
       </label>
-      <button type="submit" class="ghost">Apply</button>
+      ${schedule}
+      <div class="cta-row"><button type="submit" class="ghost">Apply</button></div>
     </form>
     ${freezeNote}
   `;
@@ -535,67 +564,69 @@ function renderProposalText(text, label = 'Proposal text') {
   `;
 }
 
-function renderDraftUpdateForm(petition, { canEdit, allowEditing, actorLabelPlural, formFields }) {
+function renderDraftUpdateForm(petition, { canEdit, allowEditing, actorLabelPlural, formFields, formError }) {
   if (!allowEditing) {
     return '';
   }
   if (!canEdit) {
     return '<p class="muted small">Draft editing closes once the vote stage opens. Review the frozen text before voting.</p>';
   }
+  const value = (field, fallback = petition[field] || '') => proposalFormValue(formError, field, fallback);
   return `
-    <details class="note">
+    <details class="note"${formError ? ' open' : ''}>
       <summary>Update draft (collaborative)</summary>
       <p class="muted small">Verified ${escapeHtml(actorLabelPlural)} can refine this proposal while it is in draft or discussion.</p>
       <form class="stack" method="post" action="/petitions/update" data-enhance="petitions">
         ${formFields}
+        ${renderProposalFormErrors(formError, 'proposal-revision', 'Revision not saved')}
         <label class="field">
           <span>Title</span>
-          <input name="title" value="${escapeHtml(petition.title || '')}" required />
+          <input name="title" value="${value('title')}" required${proposalFormAttributes(formError, 'proposal-revision', 'title')} />
         </label>
         <label class="field">
           <span>Category</span>
-          <input name="topic" value="${escapeHtml(formatTopicInput(petition))}" placeholder="Energy / Solar" />
+          <input name="topic" value="${value('topic', formatTopicInput(petition))}" placeholder="Energy / Solar" />
           <span class="muted tiny">Decides which delegations reach this proposal.</span>
         </label>
         <label class="field">
           <span>Summary</span>
-          <textarea name="summary" rows="3" required>${escapeHtml(petition.summary || '')}</textarea>
+          <textarea name="summary" rows="3" required${proposalFormAttributes(formError, 'proposal-revision', 'summary')}>${value('summary')}</textarea>
         </label>
         <label class="field">
           <span>Problem statement (optional)</span>
-          <textarea name="problem" rows="3">${escapeHtml(petition.problem || '')}</textarea>
+          <textarea name="problem" rows="3">${value('problem')}</textarea>
         </label>
         <label class="field">
           <span>Proposed action (optional)</span>
-          <textarea name="proposedAction" rows="3">${escapeHtml(petition.proposedAction || '')}</textarea>
+          <textarea name="proposedAction" rows="3">${value('proposedAction')}</textarea>
         </label>
         <label class="field">
           <span>Impact (optional)</span>
-          <textarea name="impact" rows="3">${escapeHtml(petition.impact || '')}</textarea>
+          <textarea name="impact" rows="3">${value('impact')}</textarea>
         </label>
         <label class="field">
           <span>Risks and trade-offs (optional)</span>
-          <textarea name="risks" rows="3">${escapeHtml(petition.risks || '')}</textarea>
+          <textarea name="risks" rows="3">${value('risks')}</textarea>
         </label>
         <label class="field">
           <span>Implementation plan (optional)</span>
-          <textarea name="implementationPlan" rows="3">${escapeHtml(petition.implementationPlan || '')}</textarea>
+          <textarea name="implementationPlan" rows="3">${value('implementationPlan')}</textarea>
         </label>
         <label class="field">
           <span>Proposal text (optional)</span>
-          <textarea name="body" rows="6">${escapeHtml(petition.body || '')}</textarea>
+          <textarea name="body" rows="6">${value('body')}</textarea>
         </label>
         <label class="field">
           <span>Evidence summary (optional)</span>
-          <textarea name="evidenceSummary" rows="3">${escapeHtml(petition.evidenceSummary || '')}</textarea>
+          <textarea name="evidenceSummary" rows="3">${value('evidenceSummary')}</textarea>
         </label>
         <label class="field">
           <span>Evidence links (optional, one per line)</span>
-          <textarea name="evidenceLinks" rows="3">${escapeHtml(formatEvidenceLinks(petition.evidenceLinks || []))}</textarea>
+          <textarea name="evidenceLinks" rows="3">${value('evidenceLinks', formatEvidenceLinks(petition.evidenceLinks || []))}</textarea>
         </label>
         <label class="field">
           <span>Revision note (optional)</span>
-          <input name="note" placeholder="What changed?" />
+          <input name="note" placeholder="What changed?" value="${value('note', '')}" />
         </label>
         <button type="submit" class="ghost">Save revision</button>
       </form>
@@ -646,24 +677,31 @@ function renderRevisionHistory(petition, state, href) {
   `;
 }
 
-function renderDiscussionBlock(petition, comments, state, { canComment, formFields, stance, layout, reply, discussionHref }) {
+function renderDiscussionBlock(petition, comments, state, {
+  canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref, formError,
+}) {
   const ordered = comments.slice().sort(sortByCreatedAt);
-  const shown = stance ? ordered.filter((comment) => normalizeCommentStance(comment.stance) === stance) : ordered;
+  const shown = ordered.filter((comment) => (!stance || normalizeCommentStance(comment.stance) === stance) &&
+    (!factCheck || readFactCheck(comment)?.status === factCheck));
   const shownIds = new Set(shown.map((comment) => comment.id));
   const titles = indexArgumentTitles(ordered);
   const replyTitle = canComment && titles.get(reply);
-  const unfilteredHref = discussionHref({ stance: '' });
-  const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(id))}`;
+  const submittedStance = normalizeCommentStance(formError?.body.stance);
+  const unfilteredHref = discussionHref({ stance: '', factCheck: '' });
+  const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}${escapeHtml(proposalNoteFragment(id))}`;
   const renderNote = (comment) => renderPetitionComment(comment, state, {
     parentLabel: titles.get(comment.argumentParentId),
     parentHref: comment.argumentParentId ? noteHref(comment.argumentParentId) : '',
-    permalink: `${unfilteredHref}#proposal-note-${escapeHtml(encodeURIComponent(comment.id))}`,
+    permalink: `${unfilteredHref}${escapeHtml(proposalNoteFragment(comment.id))}`,
     replyHref: canComment ? `${discussionHref({ reply: comment.id })}#proposal-comment` : '',
+    factCheckReview: renderFactCheckReview(comment, state, { allowed: allowFactCheckReview, groupId: petition.groupId, formFields, layout, stance }),
   });
   const discussionList = shown.length
     ? layout === 'threads' ? renderArgumentThreads(shown, renderNote)
       : `<ul class="discussion-list">${shown.map((note) => `<li>${renderNote(note)}</li>`).join('')}</ul>`
-    : stance
+    : factCheck
+      ? `<p>No fact-check requests match these filters. <a href="${unfilteredHref}" data-partial>Show all notes</a>.</p>`
+      : stance
       ? `<p>No note on this proposal is marked ${escapeHtml(getCommentStanceLabel(stance))} yet. <a href="${unfilteredHref}" data-partial>Show all notes</a>.</p>`
       : renderEmptyState('No discussion notes yet.', { size: 'small' });
   return `
@@ -676,6 +714,7 @@ function renderDiscussionBlock(petition, comments, state, { canComment, formFiel
             <a class="filter-links__link" href="${discussionHref({ layout: 'threads' })}"${layout ? ' aria-current="page"' : ''} data-partial>Threads</a>
           </nav>` : ''}
         ${renderStanceFilter(comments, stance, (key) => discussionHref({ stance: key }))}
+        ${renderFactCheckFilter(comments, factCheck, (key) => discussionHref({ factCheck: key }))}
       </header>
       ${discussionList}
       ${canComment && reply && !replyTitle ? `
@@ -685,6 +724,8 @@ function renderDiscussionBlock(petition, comments, state, { canComment, formFiel
         <form class="stack proposal-contribution" id="proposal-comment" method="post" action="/petitions/comment${replyTitle ? `#proposal-note-${escapeHtml(encodeURIComponent(reply))}` : ''}" data-enhance="petitions">
           ${formFields}
           ${layout ? '<input type="hidden" name="discussionLayout" value="threads" />' : ''}
+          ${stance ? `<input type="hidden" name="discussionStance" value="${escapeHtml(stance)}" />` : ''}
+          ${factCheck ? `<input type="hidden" name="discussionFactCheck" value="${escapeHtml(factCheck)}" />` : ''}
           ${replyTitle ? `
             <input type="hidden" name="argumentParentId" value="${escapeHtml(reply)}" />
             <h3>Reply to a note</h3>
@@ -692,34 +733,35 @@ function renderDiscussionBlock(petition, comments, state, { canComment, formFiel
               <a href="${discussionHref()}#proposal-comment" data-partial>Cancel reply</a>
             </p>` : `<h3>Add a contribution</h3>
             <p class="muted small">Posting to ${escapeHtml(petition.title)}.</p>`}
+          ${renderProposalFormErrors(formError, 'proposal-contribution', 'Contribution not posted')}
           <fieldset class="contribution-stance">
             <legend>Stance</legend>
             <div class="contribution-stance__choices">
               ${listCommentStances().map(({ value, label }) => `
-                <label><input type="radio" name="stance" value="${value}"${value === 'comment' ? ' checked' : ''} /> ${escapeHtml(label)}</label>
+                <label><input type="radio" name="stance" value="${value}"${value === submittedStance ? ' checked' : ''} /> ${escapeHtml(label)}</label>
               `).join('')}
             </div>
           </fieldset>
           <label class="field">
             <span>Title (optional)</span>
-            <input name="argumentTitle" maxlength="120" />
+            <input name="argumentTitle" maxlength="120" value="${proposalFormValue(formError, 'argumentTitle')}" />
           </label>
           <label class="field">
             <span>Contribution</span>
-            <textarea name="content" rows="3" maxlength="800" required></textarea>
+            <textarea name="content" rows="3" maxlength="800" required${proposalFormAttributes(formError, 'proposal-contribution', 'content')}>${proposalFormValue(formError, 'content')}</textarea>
           </label>
           <label class="field">
             <span>Evidence / citations (optional)</span>
-            <textarea name="evidenceLinks" rows="2" aria-describedby="proposal-evidence-help"></textarea>
+            <textarea name="evidenceLinks" rows="2" aria-describedby="proposal-evidence-help">${proposalFormValue(formError, 'evidenceLinks')}</textarea>
           </label>
           <p class="muted small" id="proposal-evidence-help">One URL per line.</p>
           <label class="field checkbox">
-            <input type="checkbox" name="factCheck" value="yes" />
+            <input type="checkbox" name="factCheck" value="yes"${formError?.body.factCheck === 'yes' ? ' checked' : ''} />
             <span>Request fact check for this contribution</span>
           </label>
           <button class="cta" type="submit">${replyTitle ? 'Post reply' : 'Post contribution'}</button>
         </form>
-      ` : `<p class="muted small">${normalizeStage(petition.status) === 'closed'
+      ` : `<p class="muted small">${hasProposalVotingEnded(petition)
         ? 'Discussion closed.' : 'Posting requires access to this proposal’s discussion.'}</p>`}
     </section>
   `;
@@ -742,12 +784,12 @@ function ownArgumentTitle(node) {
   return node?.argumentParentId && title === 'Argument note' ? '' : title;
 }
 
-function renderPetitionComment(comment, state, { parentLabel, parentHref, permalink, replyHref }) {
+function renderPetitionComment(comment, state, { parentLabel, parentHref, permalink, replyHref, factCheckReview }) {
   const evidenceLinks = Array.isArray(comment.evidenceLinks) ? comment.evidenceLinks : [];
   const stance = normalizeCommentStance(comment.stance);
   const title = ownArgumentTitle(comment);
   return `
-    <article class="discussion comment-card comment-card--${stance}" id="proposal-note-${escapeHtml(comment.id)}">
+    <article class="discussion comment-card comment-card--${stance}" id="proposal-note-${escapeHtml(comment.id)}" tabindex="-1">
       <header class="topic-head">
         ${renderActorAvatar(state, comment.authorHash || 'anonymous', { size: 'sm' })}
         <div class="topic-info">
@@ -757,7 +799,7 @@ function renderPetitionComment(comment, state, { parentLabel, parentHref, permal
           </div>
           <div class="topic-meta">
             <span class="pill stance stance--${stance}">${escapeHtml(getCommentStanceLabel(stance))}</span>
-            ${comment.factCheck ? '<span class="pill warning">Fact check</span>' : ''}
+            ${renderFactCheckBadge(comment)}
             ${renderPreviewPill(comment)}
             ${renderIssuerPill(comment)}
           </div>
@@ -769,6 +811,7 @@ function renderPetitionComment(comment, state, { parentLabel, parentHref, permal
         : 'The original claim is unavailable.'}</p>` : ''}
       <p>${escapeHtml(comment.content)}</p>
       ${renderEvidenceLinks(evidenceLinks)}
+      ${factCheckReview}
       <footer class="comment-card__actions small">
         <a href="${permalink}" data-partial>Permalink</a>
         ${replyHref ? `<a href="${replyHref}" data-partial>Reply</a>` : ''}
@@ -790,7 +833,7 @@ export function renderProposalDiscussionFeed(items, state, browse) {
       const stanceLabel = getCommentStanceLabel(comment.stance);
       const stanceKey = normalizeCommentStance(comment.stance);
       const stancePill = `<span class="pill stance stance--${escapeHtml(stanceKey)}">${escapeHtml(stanceLabel)}</span>`;
-      const factCheckPill = comment.factCheck ? '<span class="pill warning">Fact check</span>' : '';
+      const factCheckPill = renderFactCheckBadge(comment);
       const replyPill = comment.argumentParentId ? '<span class="pill ghost">Reply</span>' : '';
       const evidencePill = evidenceLinks.length ? '<span class="pill ghost">Evidence</span>' : '';
       const argumentLine = ownArgumentTitle(comment)
@@ -836,15 +879,6 @@ function displayStatus(status = '') {
 function isEditableStage(status = '') {
   const normalized = String(status || '').toLowerCase();
   return normalized === 'draft' || normalized === 'discussion';
-}
-
-function normalizeStage(status = '') {
-  const normalized = String(status || '').toLowerCase();
-  if (normalized === 'open') return 'vote';
-  if (normalized === 'vote') return 'vote';
-  if (normalized === 'discussion') return 'discussion';
-  if (normalized === 'closed') return 'closed';
-  return 'draft';
 }
 
 function formatStageLabel(stage) {

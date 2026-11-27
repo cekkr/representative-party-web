@@ -11,7 +11,10 @@ import { createNotification, createNotificationWithOutbound } from '../../messag
 import { persistDiscussions, persistPetitions, persistVotes } from '../../../infra/persistence/storage.js';
 import { countSignatures, getQuorumAdvanceStage, hasSigned, signPetition } from '../signatures.js';
 import { buildFreezeSnapshot } from '../lifecycle.js';
-import { canReadProposal, proposalBrowseHref, proposalHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
+import { DAY_MS, hasProposalVotingEnded, isProposalVotingOpen, isVotingStage, scheduledVoteCutoff } from '../voteTiming.js';
+import { canReadProposal, proposalBrowseHref, proposalHref, proposalNoteHref, readProposalBrowse, readProposalDiscussion, resolveProposalScope } from '../proposalLinks.js';
+import { canReviewFactCheck, recordFactCheckReview } from '../factChecks.js';
+import { renderFactCheckQueue } from './factCheckView.js';
 import { resolveNotificationPreferences } from '../../messaging/outbound.js';
 import { extractMentions } from '../../social/posts.js';
 import { findSessionByHandle, findSessionByHash } from '../../identity/sessions.js';
@@ -23,6 +26,7 @@ import { readRequestBody } from '../../../shared/utils/request.js';
 import { escapeHtml, parseEvidenceLinks, sanitizeText } from '../../../shared/utils/text.js';
 import { parseBoolean } from '../../../shared/utils/parse.js';
 import { renderProposalBrowseFields, renderProposalCollection, renderProposalDiscussionFeed, renderProposalsPastWindow, renderProposalWorkspace } from '../../../interfaces/http/views/petitionView.js';
+import { proposalFormAttributes, proposalFormValue, renderProposalFormErrors } from './proposalFormFeedback.js';
 import { renderPager, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
 import { paginate } from '../../../shared/utils/pagination.js';
 import { getActorLabels, resolveHandleForHash, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
@@ -39,6 +43,7 @@ import { canonicalizeTopicKey } from '../../topics/topicMatch.js';
 import {
   DELEGATED_CHOICE,
   buildDelegatedBallot,
+  effectiveDelegateDeadline,
   getDelegateVoteWindowDays,
   listOwnersFollowingDelegate,
 } from '../../delegation/delegatedBallots.js';
@@ -80,7 +85,7 @@ async function resolvePetitionTopic(state, { input, classifyText, previous } = {
   };
 }
 
-export async function renderPetitions({ req, res, state, wantsPartial, url }) {
+export async function renderPetitions({ req, res, state, wantsPartial, url, formError }) {
   if (!isModuleEnabled(state, 'petitions')) {
     return renderModuleDisabled({ req, res, state, wantsPartial, moduleKey: 'petitions' });
   }
@@ -107,6 +112,7 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
   const petitionGate = evaluateAction(state, person, 'petition');
   const canParticipate = canPostToGroupLane(state, person, scope.ok ? scope.group : null, 'petitions');
   const canCompose = petitionGate.allowed && canParticipate;
+  const draftError = canCompose ? formError : undefined;
   const composeUrl = new URL(proposalBrowseHref(activeGroupId, pageBrowse), 'http://local');
   composeUrl.searchParams.set('compose', 'proposal');
   const createHref = composeUrl.pathname + composeUrl.search + '#petitions-compose';
@@ -138,7 +144,17 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
         query: { stage: browse.stage, q: browse.q, topic: browse.topic, group: activeGroupId || '' },
         label: 'proposals',
       }),
-      petitionsGroupPicker: renderPetitionGroupPicker(state, person, activeGroupId),
+      petitionsGroupPicker: renderPetitionGroupPicker(state, person, draftError ? readGroupScope(draftError.body.groupId) : activeGroupId),
+      petitionsBrowseGroup: escapeHtml(activeGroupId || ''),
+      proposalComposeErrors: renderProposalFormErrors(draftError, 'proposal-create', 'Proposal not drafted'),
+      proposalTitleAttributes: proposalFormAttributes(draftError, 'proposal-create', 'title'),
+      proposalSummaryAttributes: proposalFormAttributes(draftError, 'proposal-create', 'summary'),
+      ...Object.fromEntries([
+        'title', 'summary', 'quorum', 'topic', 'problem', 'proposedAction', 'impact', 'risks',
+        'implementationPlan', 'body', 'evidenceSummary', 'evidenceLinks',
+      ].map((field) => [`proposalDraftValues.${field}`, proposalFormValue(draftError, field)])),
+      proposalOutlineOpen: draftError && ['problem', 'proposedAction', 'impact', 'risks', 'implementationPlan']
+        .some((field) => draftError.body[field]) ? 'open' : '',
       proposalComposeFormHidden: canCompose ? '' : 'hidden',
       proposalComposeNotice: canCompose ? '' : escapeHtml(canParticipate
         ? petitionGate.message || 'Drafting is unavailable for this session.'
@@ -157,14 +173,16 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
       discussionFeed: renderProposalDiscussionFeed(buildDiscussionFeedItems(comments, petitionLookup), state, pageBrowse),
       stageFilterOptions: renderStageFilterOptions(stageFilter),
       petitionsDue: evaluateAction(state, person, 'moderate').allowed ? renderProposalsPastWindow(state, person) : '',
-      composeOpen: query.searchParams.has('compose') && canCompose ? 'open' : '',
+      petitionsFactChecks: canReviewFactCheck(state, person, scope.ok ? scope.group : null)
+        ? renderFactCheckQueue(comments, petitionLookup, pageBrowse) : '',
+      composeOpen: canCompose && (draftError || query.searchParams.has('compose')) ? 'open' : '',
     },
     { wantsPartial, title: 'Proposals & Votes', state },
   );
-  return sendHtml(res, html);
+  return sendProposalPage(res, html, formError);
 }
 
-async function renderFocusedProposal({ res, state, wantsPartial, person, query, browse }) {
+async function renderFocusedProposal({ res, state, wantsPartial, person, query, browse, formError }) {
   const id = sanitizeText(query.searchParams.get('proposal'), 120);
   const proposal = findVisibleEntry(state.petitions, state, (entry) => entry.id === id);
   if (!canReadProposal(state, person, proposal)) {
@@ -191,7 +209,7 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
     person,
     pageKey: 'petitions',
     ...renderProposalWorkspace(proposal, {
-      state, person, scope, browse, view, ...discussion,
+      state, person, scope, browse, view, formError, ...discussion,
       signatures: filterVisibleEntries(state.signatures, state, (entry) => entry.petitionId === id),
       comments: view === 'discussion'
         ? filterVisibleEntries(state.discussions, state, (entry) => entry.petitionId === id)
@@ -202,6 +220,7 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
       allowEditing: canParticipate && petitionGate.allowed,
       allowSigning: canParticipate && voteGate.allowed,
       allowCommenting: canParticipate && postGate.allowed,
+      allowFactCheckReview: view === 'discussion' && canReviewFactCheck(state, person, scope.group),
       allowVoting: modules.votes,
       canVote: canParticipate && voteGate.allowed,
       voteNotice: canParticipate ? voteGate.message : 'Join the group to vote on this proposal.',
@@ -213,7 +232,36 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
       decidable: (entry) => evaluatePromotionDecision(state, person, { kind: 'petition', entry }),
     }),
   }, { state, wantsPartial, title: proposal.title });
-  return sendHtml(res, html);
+  return sendProposalPage(res, html, formError);
+}
+
+function sendProposalPage(res, html, formError) {
+  return formError ? sendHtml(res, html, { 'Cache-Control': 'no-store', Vary: 'Accept' }, 400) : sendHtml(res, html);
+}
+
+export function renderProposalFormRecovery(context, formError) {
+  const { body, petition } = formError;
+  const browse = readSubmittedProposalBrowse(body);
+  if (!petition) {
+    const url = new URL(proposalBrowseHref(readGroupScope(body.browseGroup), browse), 'http://local');
+    return renderPetitions({ ...context, url, formError });
+  }
+  const view = context.url.pathname === '/petitions/comment' ? 'discussion' : 'overview';
+  const discussion = readProposalDiscussion(new URLSearchParams({
+    layout: body.discussionLayout || '',
+    stance: body.discussionStance || '',
+    factCheck: body.discussionFactCheck || '',
+    reply: body.argumentParentId || '',
+  }));
+  const query = new URL(proposalHref(petition, { ...browse, view, ...discussion }), 'http://local');
+  return renderFocusedProposal({ ...context, person: getPerson(context.req, context.state), query, browse, formError });
+}
+
+function requiredDraftFields(body, title, summary, petition) {
+  return {
+    body, petition, error: 'missing_fields', message: 'Title and summary are required.',
+    fields: { ...(!title && { title: 'Enter a title.' }), ...(!summary && { summary: 'Write a summary.' }) },
+  };
 }
 
 function requirePetitionAction(res, state, person, petitionId, { requireMembership = true } = {}) {
@@ -235,14 +283,17 @@ function requirePetitionAction(res, state, person, petitionId, { requireMembersh
   return petition;
 }
 
-function redirectToProposal(res, proposal, view, body = {}) {
-  const params = new URLSearchParams({
+function readSubmittedProposalBrowse(body) {
+  return readProposalBrowse(new URLSearchParams({
     stage: body.browseStage || '',
     q: body.browseSearch || '',
     topic: body.browseTopic || '',
     page: body.browsePage || '',
-  });
-  return sendRedirect(res, proposalHref(proposal, { ...readProposalBrowse(params), view, layout: body.discussionLayout }));
+  }));
+}
+
+function redirectToProposal(res, proposal, view, body = {}) {
+  return sendRedirect(res, proposalHref(proposal, { ...readSubmittedProposalBrowse(body), view, layout: body.discussionLayout }));
 }
 
 function renderPetitionScopeTabs({ state, person, activeGroupId }) {
@@ -386,16 +437,13 @@ export async function submitPetition({ req, res, state }) {
       message: 'Join the group to file a proposal in its internal lane.',
     });
   }
+  if (!title || !summary) return requiredDraftFields(body, title, summary);
 
   const topicResult = await resolvePetitionTopic(state, {
     input: body.topic,
     classifyText: `${title} ${summary} ${proposalText} ${structuredFields.problem} ${structuredFields.proposedAction} ${structuredFields.impact} ${structuredFields.risks} ${structuredFields.implementationPlan}`,
   });
   const { topic, topicPath } = topicResult;
-
-  if (!title || !summary) {
-    return sendJson(res, 400, { error: 'missing_fields', message: 'Title and summary are required.' });
-  }
 
   const createdAt = new Date().toISOString();
   const petitionId = randomUUID();
@@ -461,7 +509,6 @@ export async function submitPetition({ req, res, state }) {
       type: 'petition_created',
       recipientHash: person.pidHash,
       petitionId: petition.id,
-      message: `Proposal "${title}" drafted. Topic ${topic}.`,
       expiresAt: null,
     });
   }
@@ -513,9 +560,7 @@ export async function updatePetitionDraft({ req, res, state }) {
   const evidenceLinks = parseEvidenceLinks(evidenceLinksInput || '');
   const structuredFields = parseStructuredFields(body, petition);
   const note = sanitizeText(body.note || '', 240);
-  if (!title || !summary) {
-    return sendJson(res, 400, { error: 'missing_fields', message: 'Title and summary are required.' });
-  }
+  if (!title || !summary) return requiredDraftFields(body, title, summary, petition);
 
   const topicResult = await resolvePetitionTopic(state, {
     input: body.topic,
@@ -590,7 +635,8 @@ export async function castVote({ req, res, state }) {
 
   const exists = requirePetitionAction(res, state, person, petitionId);
   if (!exists) return;
-  if (!isVotingStage(exists.status)) {
+  const now = Date.now();
+  if (!isProposalVotingOpen(exists, now)) {
     return sendJson(res, 400, { error: 'petition_closed', message: 'Proposal not open for votes.' });
   }
 
@@ -601,6 +647,7 @@ export async function castVote({ req, res, state }) {
   // until they vote. `delegate` records who holds it and by when, so the tally can resolve it
   // through their vote (transitively) instead of silently counting it as an abstention.
   let delegateBallot = null;
+  const voteCutoff = scheduledVoteCutoff(exists);
   if (!choice || choice === 'auto') {
     const delegation = resolveDelegation(person, exists.topic, state, {
       notify: (notification) => createNotification(state, notification),
@@ -619,6 +666,7 @@ export async function castVote({ req, res, state }) {
         via: delegation.via || 'direct',
         topic: delegation.matchedTopic || exists.topic,
         windowDays: getDelegateVoteWindowDays(state),
+        now,
       });
       choice = DELEGATED_CHOICE;
     } else {
@@ -640,12 +688,12 @@ export async function castVote({ req, res, state }) {
   // ballot it resolves no longer looks like it was ever waiting.
   const followers = delegateBallot
     ? []
-    : listOwnersFollowingDelegate(state, { petitionId, delegateHash: authorHash });
+    : listOwnersFollowingDelegate(state, { petitionId, delegateHash: authorHash, now });
   const vote = {
     petitionId,
     authorHash,
     choice,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
   };
   if (delegateBallot) {
     vote.delegate = delegateBallot;
@@ -672,14 +720,16 @@ export async function castVote({ req, res, state }) {
       envelope: vote.envelope,
     },
   });
+  const delegateDeadline = delegateBallot ? effectiveDelegateDeadline(delegateBallot.deadline, voteCutoff) : null;
+  const overrideUntil = voteCutoff === null ? 'any time' : 'before voting closes';
   if (person?.pidHash) {
     await createNotification(state, {
       type: 'vote_recorded',
       recipientHash: person.pidHash,
       petitionId,
       message: delegateBallot
-        ? `Ballot on "${exists.title}" delegated to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateBallot.deadline)}. Vote yourself any time to override.`
-        : `Vote recorded for petition "${exists.title}" with choice "${choice}".`,
+        ? `You handed your ballot to @${resolveHandleForHash(state, delegateBallot.hash)}${describeBallotDeadline(delegateDeadline)}. Vote yourself ${overrideUntil} to override.`
+        : `You voted ${choice}.`,
       expiresAt: null,
     });
   }
@@ -690,7 +740,7 @@ export async function castVote({ req, res, state }) {
       type: 'delegated_ballot_received',
       recipientHash: delegateBallot.hash,
       petitionId,
-      message: `A member delegated their vote on "${exists.title}" to you${describeBallotDeadline(delegateBallot.deadline)}.`,
+      message: delegateDeadline ? `Voting window${describeBallotDeadline(delegateDeadline)}.` : '',
       expiresAt: null,
     });
   }
@@ -703,7 +753,7 @@ export async function castVote({ req, res, state }) {
       type: 'delegated_ballot_resolved',
       recipientHash: follower.ownerHash,
       petitionId,
-      message: `Your delegate @${resolveHandleForHash(state, authorHash)} voted "${choice}" on "${exists.title}". Vote yourself to override.`,
+      message: `@${resolveHandleForHash(state, authorHash)} voted ${choice}. Vote yourself to override.`,
       expiresAt: null,
     });
   }
@@ -758,7 +808,7 @@ export async function promotePetition({ req, res, state }) {
         type: 'promotion_requested',
         recipientHash: hash,
         petitionId,
-        message: `A member asked to move proposal "${entry.title}" up to ${request.targetLabel}.`,
+        message: `A member asked to move this proposal to ${request.targetLabel}.`,
       });
     }
     return redirectToProposal(res, entry, 'overview');
@@ -795,8 +845,8 @@ export async function promotePetition({ req, res, state }) {
         recipientHash: result.request.byHash,
         petitionId,
         message: result.approved
-          ? `Your request to move "${entry.title}" up to ${result.request.targetLabel} was approved.`
-          : `Your request to move "${entry.title}" up was declined${result.request.reason ? `: ${result.request.reason}` : '.'}`,
+          ? `The proposal moved to ${result.request.targetLabel}.`
+          : result.request.reason || '',
       });
     }
     return redirectToProposal(res, entry, 'overview');
@@ -820,7 +870,7 @@ export async function promotePetition({ req, res, state }) {
     type: 'petition_promoted',
     recipientHash: entry.authorHash || 'broadcast',
     petitionId,
-    message: `Proposal "${entry.title}" was moved up to ${decision.targetLabel}.`,
+    message: `Moved to ${decision.targetLabel}.`,
   });
   return redirectToProposal(res, entry, 'overview');
 }
@@ -856,6 +906,13 @@ export async function updatePetitionStatus({ req, res, state }) {
   const wasVoting = isVotingStage(petition.status);
   const willVote = isVotingStage(status);
   const willClose = status === 'closed';
+  const now = Date.now();
+  if (wasVoting && !isProposalVotingOpen(petition, now)) {
+    return sendJson(res, 409, {
+      error: 'scheduled_vote_ended',
+      message: 'The voting deadline has passed. Refresh after the scheduled close is recorded.',
+    });
+  }
   if (willVote && !wasVoting) {
     const confirmed = parseBoolean(body.confirmFreeze, false);
     if (!confirmed) {
@@ -864,7 +921,24 @@ export async function updatePetitionStatus({ req, res, state }) {
         message: 'Confirm the draft freeze before opening voting.',
       });
     }
+    const schedule = parseBoolean(body.scheduleClose, false);
+    const { voteWindowDays } = getGovernanceSettings(state);
+    if (schedule && (!voteWindowDays || !isModuleEnabled(state, 'votes'))) {
+      return sendJson(res, 400, {
+        error: 'vote_schedule_unavailable',
+        message: 'Scheduling requires the Votes module and a vote window greater than zero.',
+      });
+    }
+    if (schedule && body.scheduleWindowDays !== undefined && Number(body.scheduleWindowDays) !== voteWindowDays) {
+      return sendJson(res, 409, {
+        error: 'vote_schedule_changed',
+        message: 'The vote window changed. Reload the proposal and review the new window before opening voting.',
+      });
+    }
     petition.freeze = buildFreezeSnapshot(petition, person);
+    petition.scheduledCloseAt = schedule
+      ? new Date(Date.parse(petition.freeze.frozenAt) + voteWindowDays * DAY_MS).toISOString()
+      : null;
   } else if (!willVote && !willClose && wasVoting) {
     petition.freeze = null;
   } else if (willVote && !petition.freeze) {
@@ -873,11 +947,12 @@ export async function updatePetitionStatus({ req, res, state }) {
   // Closing records when and by whom, so the Ballot can say when voting ended.
   // Any other stage clears it: a reopened vote has not closed yet.
   if (willClose && petition.status !== 'closed') {
-    petition.closedAt = new Date().toISOString();
+    petition.closedAt = new Date(now).toISOString();
     petition.closedBy = person?.pidHash || 'anonymous';
   } else if (!willClose) {
     petition.closedAt = null;
     petition.closedBy = null;
+    if (!willVote) petition.scheduledCloseAt = null;
   }
   // Discussion records when it opened, so the workspace can measure the
   // constitution's discussion window. Returning to draft clears it.
@@ -893,11 +968,13 @@ export async function updatePetitionStatus({ req, res, state }) {
     type: 'petition_status',
     actorHash: person?.pidHash || 'anonymous',
     petitionId,
+    providerLocal: Boolean(petition.groupId && scheduledVoteCutoff(petition) !== null),
     payload: {
       status,
       quorum,
       freezeRevisionId: petition.freeze?.revisionId || null,
       frozenAt: petition.freeze?.frozenAt || null,
+      ...(petition.scheduledCloseAt ? { scheduledCloseAt: petition.scheduledCloseAt } : {}),
     },
   });
 
@@ -954,12 +1031,12 @@ export async function postPetitionComment({ req, res, state }) {
   const argumentTitle = sanitizeText(body.argumentTitle || '', 120);
   const argumentParentId = sanitizeText(body.argumentParentId || '', 120);
   const evidenceLinks = parseEvidenceLinks(body.evidenceLinks || '');
-  if (!petitionId || !content) {
+  if (!petitionId) {
     return sendJson(res, 400, { error: 'missing_fields', message: 'Write a contribution before posting.' });
   }
   const petition = requirePetitionAction(res, state, person, petitionId);
   if (!petition) return;
-  if (petition.status === 'closed') {
+  if (hasProposalVotingEnded(petition)) {
     return sendJson(res, 400, { error: 'petition_closed', message: 'Discussion closed for this proposal.' });
   }
   const resolvedArgumentParent = argumentParentId
@@ -968,12 +1045,21 @@ export async function postPetitionComment({ req, res, state }) {
   if (argumentParentId && !resolvedArgumentParent) {
     return sendJson(res, 404, { error: 'missing_parent', message: 'That note is no longer available in this discussion. Choose a note to reply to and try again.' });
   }
+  if (!content) {
+    return {
+      body, petition, error: 'missing_fields', message: 'Write a contribution before posting.',
+      fields: { content: 'Write a contribution before posting.' },
+    };
+  }
   let topicId = petition.topicId || null;
   let topicPath = Array.isArray(petition.topicPath) ? petition.topicPath : [];
   if (!topicId) {
     const fallback = await ensureTopicPath(state, petition.topic || 'general', { source: 'petition' });
     topicId = fallback.topic?.id || null;
     topicPath = fallback.path?.length ? fallback.path.map((entry) => entry.label) : topicPath;
+  }
+  if (hasProposalVotingEnded(petition)) {
+    return sendJson(res, 400, { error: 'petition_closed', message: 'Discussion closed for this proposal.' });
   }
   const entry = {
     id: randomUUID(),
@@ -984,6 +1070,7 @@ export async function postPetitionComment({ req, res, state }) {
     stance,
     content,
     factCheck: Boolean(factCheck),
+    ...(factCheck ? { factCheckReviews: [] } : {}),
     argumentTitle,
     argumentParentId,
     evidenceLinks,
@@ -1006,9 +1093,56 @@ export async function postPetitionComment({ req, res, state }) {
       evidenceLinks,
     },
   });
-  await notifyPetitionAuthor(state, { petition, commenter: person, petitionId, content });
-  await notifyPetitionMentions(state, { petition, commenter: person, petitionId, content });
+  await notifyProposalParticipants(state, { petition, commenter: person, note: entry, parent: resolvedArgumentParent });
   return redirectToProposal(res, petition, 'discussion', body);
+}
+
+export async function postFactCheckReview({ req, res, state }) {
+  if (!isModuleEnabled(state, 'petitions')) {
+    return sendModuleDisabledJson({ res, moduleKey: 'petitions', state });
+  }
+  const person = getPerson(req, state);
+  const body = await readRequestBody(req);
+  const petitionId = sanitizeText(body.petitionId, 120);
+  const petition = requirePetitionAction(res, state, person, petitionId, { requireMembership: false });
+  if (!petition) return;
+  const group = findGroupById(state, petition.groupId);
+  if (!canReviewFactCheck(state, person, group)) {
+    return sendJson(res, 403, { error: 'fact_check_moderator_required', message: 'A moderator for this proposal can record a fact-check review.' });
+  }
+  if (readGroupScope(sanitizeText(body.reviewGroupId, 80)) !== (petition.groupId || null)) {
+    return sendJson(res, 409, { error: 'fact_check_changed', message: 'The proposal moved to a different lane. Reopen the note before recording a review.' });
+  }
+  const noteId = sanitizeText(body.noteId, 120);
+  const note = findVisibleEntry(state.discussions, state, (entry) => entry.id === noteId && entry.petitionId === petitionId);
+  const result = recordFactCheckReview(note, person, body);
+  if (!result.review) {
+    return sendJson(res, result.status, { error: result.error, message: result.message });
+  }
+  const { review } = result;
+  await persistDiscussions(state);
+  await logTransaction(state, {
+    type: 'petition_fact_check_review',
+    actorHash: person.pidHash,
+    petitionId,
+    providerLocal: true,
+    payload: { noteId, reviewId: review.id, status: review.status },
+  });
+  const requester = findSessionByHash(state, note.authorHash);
+  if (requester && requester.pidHash !== person.pidHash && canReadProposal(state, requester, petition)) {
+    await createNotification(state, {
+      type: review.status === 'reviewed' ? 'petition_fact_check_reviewed' : 'petition_fact_check_reopened',
+      recipientHash: requester.pidHash,
+      petitionId,
+      noteId,
+      message: review.status === 'reviewed' ? 'A moderator recorded a review of your request.' : 'A moderator reopened your request.',
+    });
+  }
+  return sendRedirect(res, proposalNoteHref(petition, noteId, {
+    ...readSubmittedProposalBrowse(body),
+    layout: body.discussionLayout,
+    stance: body.discussionStance === normalizeCommentStance(note.stance) ? body.discussionStance : '',
+  }));
 }
 
 function groupCommentsByPetition(comments = []) {
@@ -1031,58 +1165,45 @@ function buildPetitionLookup(petitions = []) {
   return map;
 }
 
-function isVotingStage(status = '') {
-  const normalized = String(status || '').toLowerCase();
-  return normalized === 'open' || normalized === 'vote';
-}
-
 function getQuorumAdvanceLabel(state) {
   const stage = getQuorumAdvanceStage(state);
   return stage === 'vote' ? 'vote' : 'discussion';
 }
 
-async function notifyPetitionAuthor(state, { petition, commenter, petitionId, content }) {
-  if (!petition || !petition.authorHash) return;
-  if (commenter?.pidHash && petition.authorHash === commenter.pidHash) return;
-  const authorSession = findSessionByHash(state, petition.authorHash);
-  const commenterLabel = commenter?.handle || 'someone';
-  const prefs = resolveNotificationPreferences(state, { sessionId: authorSession?.id, handle: authorSession?.handle });
-  if (!prefs.proposalComments || !authorSession || !canReadProposal(state, authorSession, petition)) return;
-  await createNotificationWithOutbound(
-    state,
-    {
-      type: 'petition_comment',
-      recipientHash: petition.authorHash,
-      petitionId,
-      message: `New comment on proposal "${petition.title}" from ${commenterLabel}.`,
-    },
-    { sessionId: authorSession?.id, handle: authorSession?.handle },
-  );
-}
-
-async function notifyPetitionMentions(state, { petition, commenter, petitionId, content }) {
-  const mentions = extractMentions(content || '');
-  if (!mentions.length) return;
+async function notifyProposalParticipants(state, { petition, commenter, note, parent }) {
+  const commenterLabel = commenter?.handle ? `@${commenter.handle}` : 'someone';
+  const types = {
+    petition_comment_reply: `${commenterLabel} replied to your note.`,
+    petition_comment_mention: `${commenterLabel} mentioned you in a note.`,
+    petition_comment: `New comment from ${commenterLabel}.`,
+  };
   const recipients = new Map();
-  for (const handle of mentions) {
-    const session = findSessionByHandle(state, handle);
-    if (!session || !canReadProposal(state, session, petition)) continue;
-    if (commenter?.pidHash && session.pidHash === commenter.pidHash) continue;
-    if (recipients.has(session.pidHash)) continue;
-    const prefs = resolveNotificationPreferences(state, { sessionId: session.id, handle: session.handle });
-    if (!prefs.proposalComments) continue;
-    recipients.set(session.pidHash, { sessionId: session.id, handle: session.handle });
+  const add = (session, type) => {
+    if (!session || session.pidHash === commenter?.pidHash || recipients.has(session.pidHash)) return;
+    recipients.set(session.pidHash, { session, type });
+  };
+  // A direct reply takes precedence over a mention or a general author alert.
+  if (parent && findVisibleEntry([parent], state)) {
+    add(findSessionByHash(state, parent.authorHash), 'petition_comment_reply');
   }
-  for (const [recipientHash, recipient] of recipients.entries()) {
+  for (const handle of extractMentions(note.content)) {
+    add(findSessionByHandle(state, handle), 'petition_comment_mention');
+  }
+  add(findSessionByHash(state, petition.authorHash), 'petition_comment');
+  for (const [recipientHash, { session, type }] of recipients) {
+    if (!canReadProposal(state, session, petition)) continue;
+    const contact = { sessionId: session.id, handle: session.handle };
+    if (!resolveNotificationPreferences(state, contact).proposalComments) continue;
     await createNotificationWithOutbound(
       state,
       {
-        type: 'petition_comment_mention',
+        type,
         recipientHash,
-        petitionId,
-        message: `Mention in proposal "${petition.title}" discussion by ${commenter?.handle || 'someone'}.`,
+        petitionId: petition.id,
+        noteId: note.id,
+        message: types[type],
       },
-      { sessionId: recipient.sessionId, handle: recipient.handle },
+      contact,
     );
   }
 }
@@ -1095,6 +1216,7 @@ function normalizeStageFilter(value) {
 }
 
 function filterProposalCollection(petitions, state, { stage, q, topic }) {
+  const now = Date.now();
   const search = q.toLowerCase();
   const selectedTopic = canonicalizeTopicKey(topic);
   const topics = new Map();
@@ -1105,7 +1227,8 @@ function filterProposalCollection(petitions, state, { stage, q, topic }) {
     const paths = parts.map((_, i) => parts.slice(0, i + 1).join(' / '));
     const keys = paths.map(canonicalizeTopicKey);
     paths.forEach((path, i) => topics.set(keys[i], path));
-    if (stage && normalizeStageFilter(proposal.status) !== stage) return false;
+    const proposalStage = hasProposalVotingEnded(proposal, now) ? 'closed' : normalizeStageFilter(proposal.status);
+    if (stage && proposalStage !== stage) return false;
     if (selectedTopic && !keys.includes(selectedTopic)) return false;
     return !search || [
       proposal.title, proposal.summary, proposal.body, breadcrumb,

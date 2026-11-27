@@ -33,9 +33,11 @@ test('a Social update has a focused view gated by its audience, linked from the 
 
   const marcoInbox = (await fetchText(`${baseUrl}/notifications`, { headers: { Cookie: marco.cookie } })).text;
   assert.match(marcoInbox, /You were mentioned/);
-  // The alert already quotes the update, so the line names only its audience.
+  // The title is the update excerpt, and the summary carries just the actor.
   assert.match(marcoInbox, /<p class="notification-scope muted small">Public update<\/p>/);
-  assert.match(marcoInbox, new RegExp(`href="${permalink.replace(/[?]/g, '\\?')}" data-partial>Open update`));
+  assert.match(marcoInbox, new RegExp(`href="${permalink.replace(/[?]/g, '\\?')}" data-partial>Banchetto in Piazza Pretoria`));
+  assert.match(marcoInbox, /Mentioned by @giulia\.ferrero/);
+  assert.equal((marcoInbox.match(/Banchetto in Piazza Pretoria/g) || []).length, 1);
 
   const reply = await postForm(`${baseUrl}/social/reply`, { replyTo: publicId, visibility: 'public', content: 'Flyers printed, 200 copies.' }, marco);
   assert.equal(reply.status, 200);
@@ -57,7 +59,7 @@ test('a Social update has a focused view gated by its audience, linked from the 
   assert.match(replyView, new RegExp(`In reply to <a href="/social/feed\\?post=${publicId}" data-partial>@giulia\\.ferrero`));
 
   // A direct message opens only for its two participants.
-  await postForm(`${baseUrl}/social/post`, { content: 'Private: the ASP contact is Dr. Lo Iacono.', visibility: 'direct', targetHandle: 'marco.deluca' }, giulia);
+  await postForm(`${baseUrl}/social/post`, { content: 'Private: the ASP contact is Dr. Lo Iacono, @marco.deluca.', visibility: 'direct', targetHandle: 'marco.deluca' }, giulia);
   const giuliaWall = (await fetchText(`${baseUrl}/social/feed`, { headers: { Cookie: giulia.cookie } })).text;
   const directId = postIdFor(giuliaWall, 'Private: the ASP contact');
   assert.ok(directId);
@@ -74,6 +76,7 @@ test('a Social update has a focused view gated by its audience, linked from the 
     assert.doesNotMatch(refused.text, /ASP contact/);
   }
   const dmInbox = (await fetchText(`${baseUrl}/notifications`, { headers: { Cookie: marco.cookie } })).text;
-  assert.match(dmInbox, new RegExp(`href="/social/feed\\?post=${directId}" data-partial>Open conversation`));
+  assert.match(dmInbox, new RegExp(`href="/social/feed\\?post=${directId}" data-partial>Private: the ASP contact`));
+  assert.match(dmInbox, /Direct message received/);
   assert.match(dmInbox, /<p class="notification-scope muted small">Direct message<\/p>/);
 });
