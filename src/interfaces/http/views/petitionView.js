@@ -28,6 +28,7 @@ import { canonicalizeTopicKey } from '../../../modules/topics/topicMatch.js';
 import { proposalBrowseHref, proposalHref, proposalNoteFragment, resolveProposalScope } from '../../../modules/petitions/proposalLinks.js';
 import { readFactCheck } from '../../../modules/petitions/factChecks.js';
 import { renderFactCheckBadge, renderFactCheckFilter, renderFactCheckReview } from '../../../modules/petitions/http/factCheckView.js';
+import { proposalFormAttributes, proposalFormValue, renderProposalFormErrors } from '../../../modules/petitions/http/proposalFormFeedback.js';
 import { describePromotionTrail } from '../../../modules/groups/promotion.js';
 import { describeProposalWindow, listProposalsPastWindow, normalizeProposalStage as normalizeStage } from '../../../modules/petitions/windows.js';
 import { hasProposalVotingEnded, isProposalVotingOpen, SCHEDULE_ACTOR, scheduledVoteCutoff } from '../../../modules/petitions/voteTiming.js';
@@ -115,7 +116,7 @@ export function renderProposalBrowseFields(browse) {
 export function renderProposalWorkspace(proposal, options) {
   const {
     state, person, scope, browse, view, stance = '', layout = '', reply = '', factCheck = '', signatures, comments, votes,
-    allowEditing, allowSigning, allowCommenting, allowFactCheckReview, allowVoting, canVote, canModerate,
+    allowEditing, allowSigning, allowCommenting, allowFactCheckReview, allowVoting, canVote, canModerate, formError,
   } = options;
   const revisions = Array.isArray(proposal.versions) ? proposal.versions : [];
   const now = Date.now();
@@ -148,7 +149,7 @@ export function renderProposalWorkspace(proposal, options) {
     const discussionHref = (options = {}) => escapeHtml(proposalHref(proposal, { ...browse, view, stance, layout, factCheck, ...options }));
     const canComment = allowCommenting && stage !== 'closed';
     content = renderDiscussionBlock(proposal, comments, state, {
-      canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref,
+      canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref, formError,
     });
     if (canComment) {
       action = `<a class="cta" href="#proposal-comment">${reply ? 'Go to the form' : 'Add a contribution'}</a>`;
@@ -212,7 +213,7 @@ export function renderProposalWorkspace(proposal, options) {
           ${formFields}<button type="submit" class="ghost">Sign proposal</button>
         </form>` : ''}
         <p><a href="${href('history')}" data-partial>Version history</a> <span class="muted small">· Revisions: ${revisions.length}</span></p>
-        ${renderDraftUpdateForm(proposal, { allowEditing, canEdit: allowEditing && isEditableStage(proposal.status), actorLabelPlural: options.actorLabelPlural, formFields })}
+        ${renderDraftUpdateForm(proposal, { allowEditing, canEdit: allowEditing && isEditableStage(proposal.status), actorLabelPlural: options.actorLabelPlural, formFields, formError })}
         ${renderReviewPrompt(proposal, revisions)}
         ${canModerate ? renderModerationForm(proposal, state, formFields, allowVoting) : ''}
         ${promoteControl}
@@ -568,67 +569,69 @@ function renderProposalText(text, label = 'Proposal text') {
   `;
 }
 
-function renderDraftUpdateForm(petition, { canEdit, allowEditing, actorLabelPlural, formFields }) {
+function renderDraftUpdateForm(petition, { canEdit, allowEditing, actorLabelPlural, formFields, formError }) {
   if (!allowEditing) {
     return '';
   }
   if (!canEdit) {
     return '<p class="muted small">Draft editing closes once the vote stage opens. Review the frozen text before voting.</p>';
   }
+  const value = (field, fallback = petition[field] || '') => proposalFormValue(formError, field, fallback);
   return `
-    <details class="note">
+    <details class="note"${formError ? ' open' : ''}>
       <summary>Update draft (collaborative)</summary>
       <p class="muted small">Verified ${escapeHtml(actorLabelPlural)} can refine this proposal while it is in draft or discussion.</p>
       <form class="stack" method="post" action="/petitions/update" data-enhance="petitions">
         ${formFields}
+        ${renderProposalFormErrors(formError, 'proposal-revision', 'Revision not saved')}
         <label class="field">
           <span>Title</span>
-          <input name="title" value="${escapeHtml(petition.title || '')}" required />
+          <input name="title" value="${value('title')}" required${proposalFormAttributes(formError, 'proposal-revision', 'title')} />
         </label>
         <label class="field">
           <span>Category</span>
-          <input name="topic" value="${escapeHtml(formatTopicInput(petition))}" placeholder="Energy / Solar" />
+          <input name="topic" value="${value('topic', formatTopicInput(petition))}" placeholder="Energy / Solar" />
           <span class="muted tiny">Decides which delegations reach this proposal.</span>
         </label>
         <label class="field">
           <span>Summary</span>
-          <textarea name="summary" rows="3" required>${escapeHtml(petition.summary || '')}</textarea>
+          <textarea name="summary" rows="3" required${proposalFormAttributes(formError, 'proposal-revision', 'summary')}>${value('summary')}</textarea>
         </label>
         <label class="field">
           <span>Problem statement (optional)</span>
-          <textarea name="problem" rows="3">${escapeHtml(petition.problem || '')}</textarea>
+          <textarea name="problem" rows="3">${value('problem')}</textarea>
         </label>
         <label class="field">
           <span>Proposed action (optional)</span>
-          <textarea name="proposedAction" rows="3">${escapeHtml(petition.proposedAction || '')}</textarea>
+          <textarea name="proposedAction" rows="3">${value('proposedAction')}</textarea>
         </label>
         <label class="field">
           <span>Impact (optional)</span>
-          <textarea name="impact" rows="3">${escapeHtml(petition.impact || '')}</textarea>
+          <textarea name="impact" rows="3">${value('impact')}</textarea>
         </label>
         <label class="field">
           <span>Risks and trade-offs (optional)</span>
-          <textarea name="risks" rows="3">${escapeHtml(petition.risks || '')}</textarea>
+          <textarea name="risks" rows="3">${value('risks')}</textarea>
         </label>
         <label class="field">
           <span>Implementation plan (optional)</span>
-          <textarea name="implementationPlan" rows="3">${escapeHtml(petition.implementationPlan || '')}</textarea>
+          <textarea name="implementationPlan" rows="3">${value('implementationPlan')}</textarea>
         </label>
         <label class="field">
           <span>Proposal text (optional)</span>
-          <textarea name="body" rows="6">${escapeHtml(petition.body || '')}</textarea>
+          <textarea name="body" rows="6">${value('body')}</textarea>
         </label>
         <label class="field">
           <span>Evidence summary (optional)</span>
-          <textarea name="evidenceSummary" rows="3">${escapeHtml(petition.evidenceSummary || '')}</textarea>
+          <textarea name="evidenceSummary" rows="3">${value('evidenceSummary')}</textarea>
         </label>
         <label class="field">
           <span>Evidence links (optional, one per line)</span>
-          <textarea name="evidenceLinks" rows="3">${escapeHtml(formatEvidenceLinks(petition.evidenceLinks || []))}</textarea>
+          <textarea name="evidenceLinks" rows="3">${value('evidenceLinks', formatEvidenceLinks(petition.evidenceLinks || []))}</textarea>
         </label>
         <label class="field">
           <span>Revision note (optional)</span>
-          <input name="note" placeholder="What changed?" />
+          <input name="note" placeholder="What changed?" value="${value('note', '')}" />
         </label>
         <button type="submit" class="ghost">Save revision</button>
       </form>
@@ -680,7 +683,7 @@ function renderRevisionHistory(petition, state, href) {
 }
 
 function renderDiscussionBlock(petition, comments, state, {
-  canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref,
+  canComment, allowFactCheckReview, formFields, stance, layout, reply, factCheck, discussionHref, formError,
 }) {
   const ordered = comments.slice().sort(sortByCreatedAt);
   const shown = ordered.filter((comment) => (!stance || normalizeCommentStance(comment.stance) === stance) &&
@@ -688,6 +691,7 @@ function renderDiscussionBlock(petition, comments, state, {
   const shownIds = new Set(shown.map((comment) => comment.id));
   const titles = indexArgumentTitles(ordered);
   const replyTitle = canComment && titles.get(reply);
+  const submittedStance = normalizeCommentStance(formError?.body.stance);
   const unfilteredHref = discussionHref({ stance: '', factCheck: '' });
   const noteHref = (id) => `${shownIds.has(id) ? '' : unfilteredHref}${escapeHtml(proposalNoteFragment(id))}`;
   const renderNote = (comment) => renderPetitionComment(comment, state, {
@@ -725,6 +729,8 @@ function renderDiscussionBlock(petition, comments, state, {
         <form class="stack proposal-contribution" id="proposal-comment" method="post" action="/petitions/comment${replyTitle ? `#proposal-note-${escapeHtml(encodeURIComponent(reply))}` : ''}" data-enhance="petitions">
           ${formFields}
           ${layout ? '<input type="hidden" name="discussionLayout" value="threads" />' : ''}
+          ${stance ? `<input type="hidden" name="discussionStance" value="${escapeHtml(stance)}" />` : ''}
+          ${factCheck ? `<input type="hidden" name="discussionFactCheck" value="${escapeHtml(factCheck)}" />` : ''}
           ${replyTitle ? `
             <input type="hidden" name="argumentParentId" value="${escapeHtml(reply)}" />
             <h3>Reply to a note</h3>
@@ -732,29 +738,30 @@ function renderDiscussionBlock(petition, comments, state, {
               <a href="${discussionHref()}#proposal-comment" data-partial>Cancel reply</a>
             </p>` : `<h3>Add a contribution</h3>
             <p class="muted small">Posting to ${escapeHtml(petition.title)}.</p>`}
+          ${renderProposalFormErrors(formError, 'proposal-contribution', 'Contribution not posted')}
           <fieldset class="contribution-stance">
             <legend>Stance</legend>
             <div class="contribution-stance__choices">
               ${listCommentStances().map(({ value, label }) => `
-                <label><input type="radio" name="stance" value="${value}"${value === 'comment' ? ' checked' : ''} /> ${escapeHtml(label)}</label>
+                <label><input type="radio" name="stance" value="${value}"${value === submittedStance ? ' checked' : ''} /> ${escapeHtml(label)}</label>
               `).join('')}
             </div>
           </fieldset>
           <label class="field">
             <span>Title (optional)</span>
-            <input name="argumentTitle" maxlength="120" />
+            <input name="argumentTitle" maxlength="120" value="${proposalFormValue(formError, 'argumentTitle')}" />
           </label>
           <label class="field">
             <span>Contribution</span>
-            <textarea name="content" rows="3" maxlength="800" required></textarea>
+            <textarea name="content" rows="3" maxlength="800" required${proposalFormAttributes(formError, 'proposal-contribution', 'content')}>${proposalFormValue(formError, 'content')}</textarea>
           </label>
           <label class="field">
             <span>Evidence / citations (optional)</span>
-            <textarea name="evidenceLinks" rows="2" aria-describedby="proposal-evidence-help"></textarea>
+            <textarea name="evidenceLinks" rows="2" aria-describedby="proposal-evidence-help">${proposalFormValue(formError, 'evidenceLinks')}</textarea>
           </label>
           <p class="muted small" id="proposal-evidence-help">One URL per line.</p>
           <label class="field checkbox">
-            <input type="checkbox" name="factCheck" value="yes" />
+            <input type="checkbox" name="factCheck" value="yes"${formError?.body.factCheck === 'yes' ? ' checked' : ''} />
             <span>Request fact check for this contribution</span>
           </label>
           <button class="cta" type="submit">${replyTitle ? 'Post reply' : 'Post contribution'}</button>

@@ -12,6 +12,7 @@ import { handleGossip, exportLedger, listPeers, registerPeer } from '../interfac
 import { renderDiscussion, postDiscussion } from '../modules/discussion/http/discussion.js';
 import {
   renderPetitions,
+  renderProposalFormRecovery,
   submitPetition,
   updatePetitionDraft,
   castVote,
@@ -44,7 +45,7 @@ import {
   reportSocialMedia,
 } from '../modules/social/http/social.js';
 import { renderTransactions, exportTransactions, exportTransactionsLedger, gossipTransactions } from '../interfaces/http/controllers/transactions.js';
-import { sendNotFound } from '../shared/utils/http.js';
+import { sendJson, sendNotFound } from '../shared/utils/http.js';
 
 const routes = [
   { method: 'GET', path: '/', action: renderHome },
@@ -61,10 +62,10 @@ const routes = [
   { method: 'GET', path: '/governance', action: renderGovernance },
   { method: 'POST', path: '/governance/proposals', action: proposeGovernanceChange },
   { method: 'GET', path: '/petitions', action: renderPetitions },
-  { method: 'POST', path: '/petitions', action: submitPetition, browserForm: '/petitions' },
-  { method: 'POST', path: '/petitions/update', action: updatePetitionDraft, browserForm: '/petitions' },
+  { method: 'POST', path: '/petitions', action: submitPetition, browserForm: '/petitions', renderInvalidForm: renderProposalFormRecovery },
+  { method: 'POST', path: '/petitions/update', action: updatePetitionDraft, browserForm: '/petitions', renderInvalidForm: renderProposalFormRecovery },
   { method: 'POST', path: '/petitions/sign', action: signPetitionRoute, browserForm: '/petitions' },
-  { method: 'POST', path: '/petitions/comment', action: postPetitionComment, browserForm: '/petitions' },
+  { method: 'POST', path: '/petitions/comment', action: postPetitionComment, browserForm: '/petitions', renderInvalidForm: renderProposalFormRecovery },
   { method: 'POST', path: '/petitions/fact-check', action: postFactCheckReview, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/vote', action: castVote, browserForm: '/petitions' },
   { method: 'POST', path: '/petitions/status', action: updatePetitionStatus, browserForm: '/petitions' },
@@ -171,12 +172,18 @@ export async function routeRequest(req, res, state) {
   return requestContext.run({ req, res }, () => dispatchRequest(req, res, state));
 }
 
-// Member write routes marked `browserForm` (with the page to fall back to) return an
-// ordinary form's refusal to the page it came from instead of a raw JSON document.
-function prepareRoute(route, req, res) {
-  if (route.browserForm && isBrowserNavigation(req)) {
+// Ordinary forms can render correctable validation errors with their inputs.
+// Other refusals use the usual redirect and one-shot notice.
+async function runRoute(route, context) {
+  const { req, res } = context;
+  const browserForm = route.browserForm && isBrowserNavigation(req);
+  if (browserForm) {
     captureBrowserFormRefusals(req, res, { fallback: route.browserForm });
   }
+  const result = await route.action(context);
+  if (!route.renderInvalidForm || !result) return result;
+  if (browserForm) return route.renderInvalidForm(context, result);
+  return sendJson(res, 400, { error: result.error, message: result.message });
 }
 
 async function dispatchRequest(req, res, state) {
@@ -190,15 +197,13 @@ async function dispatchRequest(req, res, state) {
   const pathname = url.pathname;
   const exactRoute = methodRoutes.exact.get(pathname);
   if (exactRoute) {
-    prepareRoute(exactRoute, req, res);
-    return exactRoute.action(context);
+    return runRoute(exactRoute, context);
   }
 
   for (const route of methodRoutes.prefixes) {
     if (pathname.startsWith(route.prefix)) {
       const params = route.buildParams ? route.buildParams(pathname, url) : {};
-      prepareRoute(route, req, res);
-      return route.action({ ...context, params });
+      return runRoute(route, { ...context, params });
     }
   }
 

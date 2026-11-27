@@ -1184,6 +1184,49 @@ test('UI notifications surface mentions and persist preferences', { timeout: 600
   assert.equal(new URL(page.url()).pathname, '/notifications');
 });
 
+test('a proposal draft keeps its fields after keyboard validation without JavaScript', { timeout: 30000 }, async (t) => {
+  const { baseUrl, stop } = await startServer({ port: await getAvailablePort(), extraEnv: { ENFORCE_CIRCLE: 'true' } });
+  t.after(stop);
+  const giulia = await createVerifiedSession(baseUrl, { pidHash: 'giulia-ferrero' });
+  await postForm(`${baseUrl}/profile`, {
+    intent: 'ui-preferences', uiTheme: 'system', uiAccent: 'blue', uiDensity: 'compact', uiLargeText: 'on', uiReducedMotion: 'on',
+  }, giulia);
+  const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await setSessionCookie(page, baseUrl, giulia.sessionId);
+  await page.setViewport({ width: 390, height: 700 });
+  await page.setJavaScriptEnabled(false);
+  await page.goto(`${baseUrl}/petitions?compose=proposal#petitions-compose`, { waitUntil: 'load' });
+
+  const form = '#petitions-compose form';
+  const title = 'Conditional intramoenia';
+  await page.type(`${form} [name="title"]`, title);
+  await page.type(`${form} [name="topic"]`, 'Healthcare / Waiting lists');
+  await page.type(`${form} [name="summary"]`, ' ');
+  const submit = async () => {
+    await page.focus(`${form} button[type="submit"]`);
+    const [response] = await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+    return response;
+  };
+  assert.equal((await submit()).status(), 400);
+  assert.match(await page.$eval('#proposal-create-errors', (node) => node.textContent), /Write a summary/);
+  assert.equal(await page.$eval(`${form} [name="title"]`, (node) => node.value), title);
+  await page.waitForFunction(() => document.activeElement.matches('textarea[name="summary"][aria-invalid="true"]'));
+
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${theme} at ${width}px`);
+    }
+  }
+  await page.keyboard.type('Apply the ALPI cap when PNGLA waiting times are missed.');
+  assert.equal((await submit()).status(), 200);
+  assert.ok(new URL(page.url()).searchParams.get('proposal'));
+  assert.equal(await page.$eval('main h1', (node) => node.textContent.trim()), title);
+});
+
 test('UI petition revisions and scheduled freeze state update', { timeout: 60000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });

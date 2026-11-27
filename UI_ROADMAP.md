@@ -221,12 +221,15 @@ Moderation and quorum-driven
 voting both record a frozen snapshot. Legacy ballots can identify that a
 snapshot is unavailable. Successful writes return to the applicable record
 view. Public lanes allow outsiders to browse, with membership required for
-participation.
+participation. A required-text error reopens the ordinary draft, revision, or
+contribution form with the submitted values, an associated error summary, and
+focus on the first invalid field. Drafting keeps its destination and browse
+context. An eligible reply keeps its parent, reading layout, and filters on the
+validation response.
 [Controller](src/modules/petitions/http/petitions.js) ·
 [Workspace template](src/modules/petitions/templates/petition-workspace.html) ·
 [Proposal view](src/interfaces/http/views/petitionView.js)
 
-**Target.** Add field-level recovery for ordinary HTML forms. Show a binding close date in Ballot once a scheduled close exists.
 Keep these region contracts.
 
 | Region | Required order and contents |
@@ -454,8 +457,9 @@ the typed title and reason. Script clients keep the structured JSON refusal.
 The admin Extensions form works without JavaScript and returns to its section.
 
 Member write routes for discussion, forum, proposals, social, organization,
-and notifications are marked `browserForm` in the router. When an ordinary
-form gets a 4xx JSON refusal from one of them, the router turns it into a
+and notifications are marked `browserForm` in the router. Proposal draft,
+revision, and contribution routes render required-text errors in their form.
+When an ordinary form gets another 4xx JSON refusal, the router turns it into a
 redirect to the same-origin page the form was on, with its path and query.
 The shell then renders a fixed notice directly under that page's heading,
 outside any optional panel. An unmapped error reads as a generic refusal
@@ -568,7 +572,7 @@ source leaves the event as the headline.
 | Switch views or filter | Use a real link or GET form. Keep ordinary navigation, history, and link behavior. Keep selected view, current scope, and active filters visible. On a partial swap, focus the destination heading or requested anchor. |
 | Submit a change | Use a real POST form with the clicked button's name and value, including `event.submitter` in enhancement. Show progress without obscuring context and prevent repeated activation while pending. |
 | Mutation succeeds | Return the canonical GET location, with permitted scope and an item anchor as applicable. Full and partial flows resolve to the same page. Keep focus at the changed record or confirmation. |
-| Validation or transport failure | Keep safe entered values and explain how to recover. If the write outcome is uncertain, check the record through GET before offering a retry. Announce errors and keep them beside the relevant controls. Current: an enhanced refusal is an inline alert at the top of its form with the input kept; an ordinary-form refusal returns to its page with a notice under the heading. |
+| Validation or transport failure | Keep safe entered values and explain how to recover. If the write outcome is uncertain, check the record through GET before offering a retry. Announce errors and keep them beside the relevant controls. Enhanced refusals keep input and show a form alert. Ordinary proposal forms recover missing required text at the field. Other ordinary refusals show a notice under the heading. |
 | Sign-in required, forbidden, or module off | Render the applicable server gate and a safe next action. Keep permission and lane checks authoritative for reads and writes. |
 
 Keep `data-partial` and enhanced HTML navigation scoped to HTML destinations.
@@ -683,7 +687,7 @@ keys have historical names, while their labels identify the content.
 | Social | `social-wall`, `social-compose`, `social-controls`, `social-follows`. Focused update `social-replies`; both use the `social` page key. The header and opened update stay visible. Filters sit in the main column. |
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
 | Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
-| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Fact-check controls live on their notes, and the scheduling option lives with the moderation form in `petition-overview`. Both use the `petitions` page key. |
+| Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Draft, revision, and contribution errors live with their forms. Fact-check controls live on their notes, and the scheduling option lives with the moderation form in `petition-overview`. Both use the `petitions` page key. |
 | Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox` (case and layer links), `pressure-map` (boarding flow comparison), `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
@@ -1046,6 +1050,20 @@ checks focus. The inbox and preview were checked in both themes at 1440 × 900,
 800 × 600, 390 × 700, and 320 × 600 with large text and reduced motion.
 [Inbox regression](tests/notification-labels.test.js) ·
 [Preview regression](tests/organization-template.test.js) ·
+[Browser suite](tests/ui.test.js)
+
+### Proposal form recovery verification
+
+Scenario A submits the ALPI draft by keyboard with JavaScript off, recovers its
+title and evidence after a server validation error, and supplies the summary
+before saving. The browser regression checks focus and the corrected draft,
+with reflow at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 in both themes
+with blue accents, compact density, enlarged text, and reduced motion. The HTTP
+regression checks escaped values, private lane access, the revision count,
+the original reply parent and filters, and canonical locations on retry. It
+also verifies the enhanced validation response.
+[Scenario A driver](scripts/party-journeys.js) ·
+[Form outcomes](tests/form-outcomes.test.js) ·
 [Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes

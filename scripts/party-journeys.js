@@ -722,16 +722,14 @@ async function journeyProposal(browser) {
   console.log('\n— proposal: draft → revise → sign to quorum → deliberate → revise again');
   const giulia = await member(browser, 'giulia.ferrero');
   const title = 'Conditional intramoenia: an ALPI cap wherever PNGLA windows are missed';
+  const summaryField = '#petitions-compose textarea[name="summary"]';
 
+  await giulia.setJavaScriptEnabled(false);
   await visit(giulia, '/petitions');
   await typeInto(giulia, '#petitions-compose input[name="title"]', title);
   await typeInto(giulia, '#petitions-compose input[name="topic"]', CATEGORY.waitingLists);
   await typeInto(giulia, '#petitions-compose input[name="quorum"]', '6');
-  await typeInto(
-    giulia,
-    '#petitions-compose textarea[name="summary"]',
-    'In specialties where public-service waiting times exceed PNGLA priority classes, intramoenia activity in the same specialty falls to 15% of public-service volumes until those times return to compliance.',
-  );
+  await typeInto(giulia, summaryField, ' ');
   await typeInto(
     giulia,
     '#petitions-compose textarea[name="problem"]',
@@ -763,7 +761,29 @@ async function journeyProposal(browser) {
     'RCN survey of 14 health authorities (March 2026); review of AGENAS monitoring; legal framework: Laws 120/2007 and 107/2024.',
   );
   await typeInto(giulia, '#petitions-compose textarea[name="evidenceLinks"]', EVIDENCE.survey);
-  await submitNear(giulia, '#petitions-compose input[name="title"]');
+  const submitDraft = async () => {
+    await giulia.focus('#petitions-compose button[type="submit"]');
+    const [response] = await Promise.all([giulia.waitForNavigation({ waitUntil: 'load' }), giulia.keyboard.press('Enter')]);
+    return response;
+  };
+  try {
+    const rejected = await submitDraft();
+    const recovered = rejected?.status() === 400 && await giulia.$eval(summaryField, (field) => {
+      const error = document.getElementById(field.getAttribute('aria-describedby'));
+      return field.closest('details').open && error?.textContent.includes('Write a summary.');
+    });
+    const retained = recovered && await giulia.$eval('#petitions-compose form', (form, expectedTitle, expectedEvidence) =>
+      form.elements.title.value === expectedTitle && form.elements.evidenceLinks.value === expectedEvidence, title, EVIDENCE.survey);
+    if (!retained) {
+      record('ALPI draft validation did not retain the title and evidence for correction');
+      return null;
+    }
+    ok('ALPI draft validation keeps the title and evidence with JavaScript off');
+    await typeInto(giulia, summaryField, 'In specialties where public-service waiting times exceed PNGLA priority classes, intramoenia activity in the same specialty falls to 15% of public-service volumes until those times return to compliance.');
+    await submitDraft();
+  } finally {
+    await giulia.setJavaScriptEnabled(true);
+  }
   const drafted = await expectText(giulia, 'Conditional intramoenia', 'drafting opens the proposal workspace');
   if (!drafted) return null;
 

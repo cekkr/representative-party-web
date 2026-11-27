@@ -556,6 +556,11 @@ must report it as such.
 
 ## A.5 Act 3 — A proposal earns its way to a vote
 
+**A3.1/validation** `@giulia.ferrero` — `POST /petitions` with JavaScript off — **[drive]**
+→ the ALPI draft with a whitespace-only summary keeps its title, outline,
+and evidence on the form. The Summary field names what needs correction.
+Giulia then supplies the summary in **A3.1**.
+
 **A3.1** `@giulia.ferrero` — `POST /petitions` — **[drive]**
 ```
 title=Conditional intramoenia: an ALPI cap wherever PNGLA windows are missed
@@ -1443,7 +1448,7 @@ the doc keeps those as case descriptors.
   `scripts/seed-demo.js` first. A seeded store is useful for manual exploration
   and screenshots, but it cannot pass this execution contract.
 - `scripts/party-journeys.js` is the current Scenario A browser walkthrough and
-  the source of the 23 walkthrough captures in `md-assets/party/`. Refresh them
+  the source of the 24 walkthrough captures in `md-assets/party/`. Refresh them
   with `npm run screenshots:readme`, which uses a temporary strict-Circle store. It drives
   A1 (arrival, roles, the A.0 constitution, delegate bios), A2 (discussion,
   forum, social), A3 (proposal, revision, quorum, argument map, the revision that

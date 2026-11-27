@@ -26,6 +26,7 @@ import { readRequestBody } from '../../../shared/utils/request.js';
 import { escapeHtml, parseEvidenceLinks, sanitizeText } from '../../../shared/utils/text.js';
 import { parseBoolean } from '../../../shared/utils/parse.js';
 import { renderProposalBrowseFields, renderProposalCollection, renderProposalDiscussionFeed, renderProposalsPastWindow, renderProposalWorkspace } from '../../../interfaces/http/views/petitionView.js';
+import { proposalFormAttributes, proposalFormValue, renderProposalFormErrors } from './proposalFormFeedback.js';
 import { renderPager, resolveTopicBreadcrumb } from '../../../interfaces/http/views/shared.js';
 import { paginate } from '../../../shared/utils/pagination.js';
 import { getActorLabels, resolveHandleForHash, resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
@@ -84,7 +85,7 @@ async function resolvePetitionTopic(state, { input, classifyText, previous } = {
   };
 }
 
-export async function renderPetitions({ req, res, state, wantsPartial, url }) {
+export async function renderPetitions({ req, res, state, wantsPartial, url, formError }) {
   if (!isModuleEnabled(state, 'petitions')) {
     return renderModuleDisabled({ req, res, state, wantsPartial, moduleKey: 'petitions' });
   }
@@ -111,6 +112,7 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
   const petitionGate = evaluateAction(state, person, 'petition');
   const canParticipate = canPostToGroupLane(state, person, scope.ok ? scope.group : null, 'petitions');
   const canCompose = petitionGate.allowed && canParticipate;
+  const draftError = canCompose ? formError : undefined;
   const composeUrl = new URL(proposalBrowseHref(activeGroupId, pageBrowse), 'http://local');
   composeUrl.searchParams.set('compose', 'proposal');
   const createHref = composeUrl.pathname + composeUrl.search + '#petitions-compose';
@@ -142,7 +144,17 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
         query: { stage: browse.stage, q: browse.q, topic: browse.topic, group: activeGroupId || '' },
         label: 'proposals',
       }),
-      petitionsGroupPicker: renderPetitionGroupPicker(state, person, activeGroupId),
+      petitionsGroupPicker: renderPetitionGroupPicker(state, person, draftError ? readGroupScope(draftError.body.groupId) : activeGroupId),
+      petitionsBrowseGroup: escapeHtml(activeGroupId || ''),
+      proposalComposeErrors: renderProposalFormErrors(draftError, 'proposal-create', 'Proposal not drafted'),
+      proposalTitleAttributes: proposalFormAttributes(draftError, 'proposal-create', 'title'),
+      proposalSummaryAttributes: proposalFormAttributes(draftError, 'proposal-create', 'summary'),
+      ...Object.fromEntries([
+        'title', 'summary', 'quorum', 'topic', 'problem', 'proposedAction', 'impact', 'risks',
+        'implementationPlan', 'body', 'evidenceSummary', 'evidenceLinks',
+      ].map((field) => [`proposalDraftValues.${field}`, proposalFormValue(draftError, field)])),
+      proposalOutlineOpen: draftError && ['problem', 'proposedAction', 'impact', 'risks', 'implementationPlan']
+        .some((field) => draftError.body[field]) ? 'open' : '',
       proposalComposeFormHidden: canCompose ? '' : 'hidden',
       proposalComposeNotice: canCompose ? '' : escapeHtml(canParticipate
         ? petitionGate.message || 'Drafting is unavailable for this session.'
@@ -163,14 +175,14 @@ export async function renderPetitions({ req, res, state, wantsPartial, url }) {
       petitionsDue: evaluateAction(state, person, 'moderate').allowed ? renderProposalsPastWindow(state, person) : '',
       petitionsFactChecks: canReviewFactCheck(state, person, scope.ok ? scope.group : null)
         ? renderFactCheckQueue(comments, petitionLookup, pageBrowse) : '',
-      composeOpen: query.searchParams.has('compose') && canCompose ? 'open' : '',
+      composeOpen: canCompose && (draftError || query.searchParams.has('compose')) ? 'open' : '',
     },
     { wantsPartial, title: 'Proposals & Votes', state },
   );
-  return sendHtml(res, html);
+  return sendProposalPage(res, html, formError);
 }
 
-async function renderFocusedProposal({ res, state, wantsPartial, person, query, browse }) {
+async function renderFocusedProposal({ res, state, wantsPartial, person, query, browse, formError }) {
   const id = sanitizeText(query.searchParams.get('proposal'), 120);
   const proposal = findVisibleEntry(state.petitions, state, (entry) => entry.id === id);
   if (!canReadProposal(state, person, proposal)) {
@@ -197,7 +209,7 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
     person,
     pageKey: 'petitions',
     ...renderProposalWorkspace(proposal, {
-      state, person, scope, browse, view, ...discussion,
+      state, person, scope, browse, view, formError, ...discussion,
       signatures: filterVisibleEntries(state.signatures, state, (entry) => entry.petitionId === id),
       comments: view === 'discussion'
         ? filterVisibleEntries(state.discussions, state, (entry) => entry.petitionId === id)
@@ -220,7 +232,36 @@ async function renderFocusedProposal({ res, state, wantsPartial, person, query, 
       decidable: (entry) => evaluatePromotionDecision(state, person, { kind: 'petition', entry }),
     }),
   }, { state, wantsPartial, title: proposal.title });
-  return sendHtml(res, html);
+  return sendProposalPage(res, html, formError);
+}
+
+function sendProposalPage(res, html, formError) {
+  return formError ? sendHtml(res, html, { 'Cache-Control': 'no-store', Vary: 'Accept' }, 400) : sendHtml(res, html);
+}
+
+export function renderProposalFormRecovery(context, formError) {
+  const { body, petition } = formError;
+  const browse = readSubmittedProposalBrowse(body);
+  if (!petition) {
+    const url = new URL(proposalBrowseHref(readGroupScope(body.browseGroup), browse), 'http://local');
+    return renderPetitions({ ...context, url, formError });
+  }
+  const view = context.url.pathname === '/petitions/comment' ? 'discussion' : 'overview';
+  const discussion = readProposalDiscussion(new URLSearchParams({
+    layout: body.discussionLayout || '',
+    stance: body.discussionStance || '',
+    factCheck: body.discussionFactCheck || '',
+    reply: body.argumentParentId || '',
+  }));
+  const query = new URL(proposalHref(petition, { ...browse, view, ...discussion }), 'http://local');
+  return renderFocusedProposal({ ...context, person: getPerson(context.req, context.state), query, browse, formError });
+}
+
+function requiredDraftFields(body, title, summary, petition) {
+  return {
+    body, petition, error: 'missing_fields', message: 'Title and summary are required.',
+    fields: { ...(!title && { title: 'Enter a title.' }), ...(!summary && { summary: 'Write a summary.' }) },
+  };
 }
 
 function requirePetitionAction(res, state, person, petitionId, { requireMembership = true } = {}) {
@@ -396,16 +437,13 @@ export async function submitPetition({ req, res, state }) {
       message: 'Join the group to file a proposal in its internal lane.',
     });
   }
+  if (!title || !summary) return requiredDraftFields(body, title, summary);
 
   const topicResult = await resolvePetitionTopic(state, {
     input: body.topic,
     classifyText: `${title} ${summary} ${proposalText} ${structuredFields.problem} ${structuredFields.proposedAction} ${structuredFields.impact} ${structuredFields.risks} ${structuredFields.implementationPlan}`,
   });
   const { topic, topicPath } = topicResult;
-
-  if (!title || !summary) {
-    return sendJson(res, 400, { error: 'missing_fields', message: 'Title and summary are required.' });
-  }
 
   const createdAt = new Date().toISOString();
   const petitionId = randomUUID();
@@ -522,9 +560,7 @@ export async function updatePetitionDraft({ req, res, state }) {
   const evidenceLinks = parseEvidenceLinks(evidenceLinksInput || '');
   const structuredFields = parseStructuredFields(body, petition);
   const note = sanitizeText(body.note || '', 240);
-  if (!title || !summary) {
-    return sendJson(res, 400, { error: 'missing_fields', message: 'Title and summary are required.' });
-  }
+  if (!title || !summary) return requiredDraftFields(body, title, summary, petition);
 
   const topicResult = await resolvePetitionTopic(state, {
     input: body.topic,
@@ -995,7 +1031,7 @@ export async function postPetitionComment({ req, res, state }) {
   const argumentTitle = sanitizeText(body.argumentTitle || '', 120);
   const argumentParentId = sanitizeText(body.argumentParentId || '', 120);
   const evidenceLinks = parseEvidenceLinks(body.evidenceLinks || '');
-  if (!petitionId || !content) {
+  if (!petitionId) {
     return sendJson(res, 400, { error: 'missing_fields', message: 'Write a contribution before posting.' });
   }
   const petition = requirePetitionAction(res, state, person, petitionId);
@@ -1008,6 +1044,12 @@ export async function postPetitionComment({ req, res, state }) {
     : null;
   if (argumentParentId && !resolvedArgumentParent) {
     return sendJson(res, 404, { error: 'missing_parent', message: 'That note is no longer available in this discussion. Choose a note to reply to and try again.' });
+  }
+  if (!content) {
+    return {
+      body, petition, error: 'missing_fields', message: 'Write a contribution before posting.',
+      fields: { content: 'Write a contribution before posting.' },
+    };
   }
   let topicId = petition.topicId || null;
   let topicPath = Array.isArray(petition.topicPath) ? petition.topicPath : [];

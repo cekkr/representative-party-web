@@ -85,6 +85,7 @@ The code keeps this distinction explicit so deployments can start lightweight an
 - **Provider-blind option (scaffold)**: `/admin` policy fields for observe/strict, ring registry gossip, and ringSignature placeholders for votes/transactions; issuer escrow + mixnet transport planned.
 - **Privilege-free genesis (optional)**: Circles can bootstrap without preassigned roles beyond provider admins; groups and member votes can evolve governance structures over time.
 - **Petitions → votes pipeline**: proposals with structured outlines and evidence, collaborative revisions and diffs, signatures and quorum, a pre-vote freeze, and deliberation with stance filters, threaded replies, and attributed fact-check reviews.
+- A proposal draft, revision, or contribution with missing required text keeps the entered values in its form. Ordinary HTML highlights the field to correct and a successful retry opens the proposal in its current lane.
 - **Governance defaults**: admin-managed constitution defaults (quorum, discussion/vote windows, vote method) with verified-user change proposals, admin decisions, and public decision history.
 - **Module control center**: admin toggles plus a settings map with jump links so module activation and configuration stay in one place (links are defined alongside module metadata).
 - **Module lanes**: optional modules are grouped by lane (`Organization operations`, `P2P social/community`, `Civic governance`, `Federation/resilience`) so deployments can compose only the operating model they need.

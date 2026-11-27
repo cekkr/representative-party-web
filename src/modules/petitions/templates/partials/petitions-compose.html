@@ -6,61 +6,63 @@
     <summary>Draft a new proposal</summary>
     <form class="stack" method="post" action="/petitions" data-enhance="petitions">
       {{petitionsBrowseFields}}
+      <input type="hidden" name="browseGroup" value="{{petitionsBrowseGroup}}" />
+      {{proposalComposeErrors}}
       <div class="form-grid">
         <label class="field">
           <span>Title</span>
-          <input name="title" placeholder="Energy transition plan" required />
+          <input name="title" placeholder="Energy transition plan" required value="{{proposalDraftValues.title}}"{{proposalTitleAttributes}} />
         </label>
         <label class="field">
           <span>Quorum target</span>
-          <input name="quorum" type="number" min="0" placeholder="{{quorumDefault}}" />
+          <input name="quorum" type="number" min="0" placeholder="{{quorumDefault}}" value="{{proposalDraftValues.quorum}}" />
           <span class="muted tiny">Default: {{quorumDefault}}</span>
         </label>
         <label class="field">
           <span>Category</span>
-          <input name="topic" list="petition-topics" placeholder="Energy / Solar" />
+          <input name="topic" list="petition-topics" placeholder="Energy / Solar" value="{{proposalDraftValues.topic}}" />
           <span class="muted tiny">Decides which delegations reach this proposal. Leave blank to classify automatically.</span>
         </label>
         {{petitionsGroupPicker}}
       </div>
       <label class="field">
         <span>Summary</span>
-        <textarea name="summary" rows="3" placeholder="Describe the proposal goals" required></textarea>
+        <textarea name="summary" rows="3" placeholder="Describe the proposal goals" required{{proposalSummaryAttributes}}>{{proposalDraftValues.summary}}</textarea>
       </label>
-      <details class="note">
+      <details class="note" {{proposalOutlineOpen}}>
         <summary>Structured outline (optional)</summary>
         <label class="field">
           <span>Problem statement</span>
-          <textarea name="problem" rows="3" placeholder="What issue are we solving?"></textarea>
+          <textarea name="problem" rows="3" placeholder="What issue are we solving?">{{proposalDraftValues.problem}}</textarea>
         </label>
         <label class="field">
           <span>Proposed action</span>
-          <textarea name="proposedAction" rows="3" placeholder="What should change or be implemented?"></textarea>
+          <textarea name="proposedAction" rows="3" placeholder="What should change or be implemented?">{{proposalDraftValues.proposedAction}}</textarea>
         </label>
         <label class="field">
           <span>Impact</span>
-          <textarea name="impact" rows="3" placeholder="Who benefits, and how?"></textarea>
+          <textarea name="impact" rows="3" placeholder="Who benefits, and how?">{{proposalDraftValues.impact}}</textarea>
         </label>
         <label class="field">
           <span>Risks and trade-offs</span>
-          <textarea name="risks" rows="3" placeholder="What could go wrong?"></textarea>
+          <textarea name="risks" rows="3" placeholder="What could go wrong?">{{proposalDraftValues.risks}}</textarea>
         </label>
         <label class="field">
           <span>Implementation plan</span>
-          <textarea name="implementationPlan" rows="3" placeholder="Timeline, owners, milestones"></textarea>
+          <textarea name="implementationPlan" rows="3" placeholder="Timeline, owners, milestones">{{proposalDraftValues.implementationPlan}}</textarea>
         </label>
       </details>
       <label class="field">
         <span>Proposal text (optional)</span>
-        <textarea name="body" rows="6" placeholder="Write the draft legal or policy text"></textarea>
+        <textarea name="body" rows="6" placeholder="Write the draft legal or policy text">{{proposalDraftValues.body}}</textarea>
       </label>
       <label class="field">
         <span>Evidence summary (optional)</span>
-        <textarea name="evidenceSummary" rows="3" placeholder="Key evidence, datasets, or reference context"></textarea>
+        <textarea name="evidenceSummary" rows="3" placeholder="Key evidence, datasets, or reference context">{{proposalDraftValues.evidenceSummary}}</textarea>
       </label>
       <label class="field">
         <span>Evidence links (optional, one per line)</span>
-        <textarea name="evidenceLinks" rows="3" placeholder="https://example.org/report"></textarea>
+        <textarea name="evidenceLinks" rows="3" placeholder="https://example.org/report">{{proposalDraftValues.evidenceLinks}}</textarea>
       </label>
       <div class="cta-row">
         <button class="cta" type="submit">Draft proposal</button>

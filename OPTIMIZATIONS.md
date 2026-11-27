@@ -62,6 +62,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 
 - Give Discussion promotion alerts and Social reply or mention alerts stable record links. Check the current record audience before including a link or its details. Social currently links a reply's parent when it appears on the same visible page.
 - Recover invalid ordinary Social and Discussion submissions in context. Preserve safe text fields and guide the member through selecting an attachment again when needed.
+- Give a proposal reply whose parent is no longer visible a recovery step that retains its text and lets the member explicitly choose a new destination.
+- Shorten the navigation search placeholder so it fits the desktop rail at the default text size.
 
 - Page closed election histories on group Decisions and delegate Endorsements if they outgrow a single view. Keep election-id links usable across pages.
 - Preserve open settings disclosures after a successful write so the saved values are visible immediately.
@@ -150,6 +152,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Pilot libp2p gossipsub channels for social-lane event replication (with bounded replay + signature checks) to reduce HTTP gossip overhead on high-churn feeds.
 
 ## Completed
+
+- Ordinary proposal forms recover missing required draft, revision, and contribution text beside the invalid field. A rejected draft reaches category registration only after correction and resubmission.
 
 - People and Groups workspace return links preserve directory search and page. Delegate profiles show closed election outcomes and link to the exact group result.
 
