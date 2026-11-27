@@ -79,7 +79,7 @@ The code keeps this distinction explicit so deployments can start lightweight an
 ## Highlights
 
 - **Messaging‑first kernel**: discussion + forum + notifications work alone, with evidence/citation links supported on discussion notes and forum comments.
-- **Organization pressure workspace** opens a case from an attributed discussion post, records an acknowledgement and review date, and keeps the original post and evidence visible. `/organization?view=preview` uses the four fictional ASL Val Sereno cases to illustrate email intake, protected voice, and optional layers. Each case and layer has a shareable preview link.
+- **Organization pressure workspace** opens a case from an attributed discussion post and keeps the original post and evidence visible. An optional UTC acknowledgement deadline makes overdue cases filterable. The record shows how long acknowledgement took, whether it met the deadline, and when the case is due for review. `/organization?view=preview` uses the four fictional ASL Val Sereno cases to illustrate email intake, protected voice, and optional layers.
 - **Natural‑person exclusion principle (optional)**: a Circle can require verified natural persons (no org/bot/service accounts holding handles).
 - **Blinded uniqueness ledger**: prevent duplicate participation without retaining raw PID/PII.
 - **Provider-blind option (scaffold)**: `/admin` policy fields for observe/strict, ring registry gossip, and ringSignature placeholders for votes/transactions; issuer escrow + mixnet transport planned.
@@ -180,8 +180,12 @@ BASE_URL=http://127.0.0.1:3000 node scripts/seed-demo.js
 # Capture one screenshot per route + a layout audit (clipping, blocked clicks)
 BASE_URL=http://127.0.0.1:3000 node scripts/ui-screenshots.js
 
-# Regression-drive the organization-operations flows (default standalone)
-BASE_URL=http://127.0.0.1:3000 node scripts/user-journeys.js
+# Start a separate Scenario B provider in another terminal
+STANDALONE_DIR="$(mktemp -d)" HOST=127.0.0.1 PORT=3001 ENFORCE_CIRCLE=false \
+  CIRCLE_NAME="ASL Val Sereno" DATA_VALIDATION_LEVEL=strict DATA_PREVIEW=false ./run-standalone.sh
+
+# Drive the live boarding case on the separate provider
+BASE_URL=http://127.0.0.1:3001 ONLY=organization node scripts/user-journeys.js
 ```
 
 Both journey drivers give each member their own browser context, so quorum and
@@ -252,7 +256,7 @@ npm run db:check
 ### Useful endpoints
 
 - `/` landing, `/health` metrics
-- `/organization` for the case workspace and searchable queue, with POST actions to open and acknowledge cases. `/organization?view=preview` for the illustrative layer views.
+- `/organization` for the case workspace and searchable queue, including `?status=overdue` and `?case=<id>` links. POST actions open a case with an optional UTC acknowledgement deadline and record acknowledgement with a separate review date. `/organization?view=preview` opens the illustrative layers.
 - `/auth/eudi` start verification, `/auth/callback` return
 - `/discussion`, `/forum`, `/notifications`, `/delegation`
 - `/profile` (provider‑local profile attributes editor)
@@ -284,7 +288,7 @@ npm run db:check
 Optional modules are organized in four lanes so you can deploy only the layer you need: `Organization operations`, `P2P social/community`, `Civic governance`, and `Federation/resilience`.
 
 ### Organization operations
-- **Coordination workspace** opens cases from attributed shared discussion posts, records acknowledgements and review dates, and searches provider-local history.
+- **Coordination workspace** opens cases from attributed shared discussion posts, records acknowledgement and review dates, and filters provider-local cases by acknowledgement status.
 
 The following layers are available as previews.
 

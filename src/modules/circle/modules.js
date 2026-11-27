@@ -25,7 +25,7 @@ const MODULE_DEFINITIONS = [
   {
     key: 'coordination',
     label: 'Coordination workspace',
-    description: 'Open cases from attributed discussion posts, record acknowledgements and review dates, and search the case queue.',
+    description: 'Open cases from discussion, track acknowledgement deadlines, and record review dates.',
     family: 'organizationOperations',
     settingsLinks: [{ label: 'Case workspace', href: '/organization' }],
     defaultEnabled: true,

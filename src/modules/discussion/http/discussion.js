@@ -24,6 +24,7 @@ import { buildTopicOptions, renderTopicDatalist, renderTopicFilterOptions } from
 import { renderContextPanel } from '../../../interfaces/http/views/contextPanel.js';
 import { isModuleEnabled } from '../../circle/modules.js';
 import { isCaseSource } from '../../organization/cases.js';
+import { caseHref } from '../../organization/caseLinks.js';
 import { canonicalizeTopicKey } from '../../topics/topicMatch.js';
 import { discussionHref, findDiscussionRecord, isDiscussionPost, isDiscussionReplyTo } from '../discussionLinks.js';
 import {
@@ -484,7 +485,7 @@ function discussionPostOptions(state, person, groupId) {
       if (!isCaseSource(entry)) return null;
       const caseId = caseIds.get(entry.id);
       return caseId
-        ? { href: `/organization?case=${encodeURIComponent(caseId)}`, label: 'View case' }
+        ? { href: caseHref(caseId), label: 'View case' }
         : { href: `/organization?source=${encodeURIComponent(entry.id)}`, label: 'Open a case' };
     };
   }

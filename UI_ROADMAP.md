@@ -374,10 +374,15 @@ values, and an approved or rejected decision has a coloured edge plus its
 text label.
 
 `/organization` leads with a Cases heading and a link to the labelled preview.
-The selected case has a record header with state, voice type, review date, and
-an attributed opening. The original message follows under its own heading.
-Acknowledgement is either the form or an ordered history of opening and
-acknowledgement. The searchable queue sits in the rail.
+Each case has a stable `?case=<id>` link. Its header shows the state, voice
+type, review date, attributed opening, and the optional UTC deadline entered
+at promotion. The original message follows under its own heading. The
+acknowledgement form records receipt and a review date. The resulting ordered
+history shows elapsed time from opening and whether receipt met the deadline.
+The rail queue combines text search with acknowledgement status. An overdue
+case has a labelled state and due time. Acknowledging it from that filter keeps
+the case open and removes its row from the overdue results. Record links,
+pagination, and case forms preserve the queue context.
 [People controller](src/modules/delegates/http/delegates.js) ·
 [Governance controller](src/modules/governance/http/governance.js) ·
 [Case view](src/modules/organization/caseView.js)
@@ -394,8 +399,8 @@ aggregate pressure components. The protected example uses its case identity
 and the protection view directs whistleblowing reports to dedicated channels.
 
 **Target.** Give governance proposals their own focused record view when member ratification
-lands. Give the organization case a dedicated record URL with history beyond
-acknowledgement as the lazy layer stores arrive.
+lands. Extend the focused case workspace with the history contributed by each
+layer as its lazy store arrives.
 
 ### Settings and task pages
 
@@ -644,7 +649,7 @@ starting point for implementation.
 | [Governance](src/modules/governance/templates/governance.html) `/governance` | Heading with Propose action, current-rule grid, proposals with Current rule and Proposed values, attributed decisions with Before and After values, and propose rail with an outcome notice and the shared alert summary. | A focused change record once members ratify changes. |
 | [Notifications](src/modules/notifications/templates/notifications.html) `/notifications` | Paginated activity rows with linked headlines from readable sources, scope, event, time, and explicit unread state. Discussion replies and proposal comments open the exact note. Mark all read and preferences remain available. | Keep the same read checks for new alert sources. |
 | [Profile](src/modules/profile/templates/profile.html) `/profile` | Identity header with one action, section links, labelled Public handle, Provider-local fields, and Interface defaults sections with inline status and field errors, and a Session rail. | Optional provider-profile sync across devices. |
-| [Organization cases](src/modules/organization/templates/organization-cases.html) `/organization` | Cases heading, case record header, original message with evidence, acknowledgement form or ordered history, and the searchable queue in the rail. | Case history beyond acknowledgement as layer stores arrive. Retain provider-local scope. |
+| [Organization cases](src/modules/organization/templates/organization-cases.html) `/organization` | Cases heading, original message with evidence, an optional UTC acknowledgement deadline, and separate receipt and review dates. The queue filters cases by acknowledgement status and shows due times. | Case history beyond acknowledgement as layer stores arrive. Retain provider-local scope. |
 | [Organization preview](src/modules/organization/templates/coordination.html) `/organization?view=preview` | Persistent preview label and link to live cases. Four separate ASL Val Sereno examples with case and layer links. The boarding preview compares working flows and describes aggregate pressure without a score. | Connect representations to live cases as their layer stores ship. |
 | [Admin](src/modules/admin/templates/admin.html) `/admin` | Page heading with audit export, grouped index of the 20 anchored sections, forms that return to their section, and section-local notices whose tone follows each handler's outcome. Extensions posts as an ordinary form and returns to its section. The inactive Composer entry sits in the page flow on phones. | Composer palette operations once variants settle. |
 | [Wallet handoff and result](src/modules/auth/templates) | Focused task pages: numbered steps, wallet link before QR, hash-only guarantee, refresh and restart recovery, a result page that leads to Choose your handle, and a recovery page for failed callbacks. | Wallet-not-installed guidance once the verifier reports it. |
@@ -688,7 +693,7 @@ keys have historical names, while their labels identify the content.
 | Forum | Browse `forum-threads`, `forum-compose`. Focused article `forum-replies`. Both use the `forum` page key. The article and heading stay visible outside optional sections. |
 | Discussion | Browse `discussion-feed`, `discussion-compose`, `discussion-filters`, `discussion-topics`. The focused contribution uses the same `discussion` page key and adds `discussion-replies`. Its heading, scope, and original contribution stay visible. |
 | Proposals | Browse `petitions-active`, `petitions-discussion`, `petitions-compose`, `petitions-filters` (Proposal filters), `petitions-delegates`, `petitions-due`, and `petitions-fact-checks` (queues gated by moderation rights). Workspace `petition-overview`, `petitions-discussion`, `petition-history`, `petition-ballot`, `petition-details`. Draft, revision, and contribution errors live with their forms. Fact-check controls live on their notes, and the scheduling option lives with the moderation form in `petition-overview`. Both use the `petitions` page key. |
-| Organization | Live `organization-case-work`, `organization-case-queue`. Preview `coordination-workspace`, `pressure-inbox` (case and layer links), `pressure-map` (boarding flow comparison), `operating-map`. |
+| Organization | Live `organization-case-work` (deadline and receipt history), `organization-case-queue` (search and acknowledgement status). Preview `coordination-workspace`, `pressure-inbox` (case and layer links), `pressure-map` (boarding flow comparison), `operating-map`. |
 | Delegation | `delegation-overview`, `delegation-inbox`, `delegation-my-ballots`, `delegation-current`, `delegation-effective`, `delegation-set`, `delegation-recommendations` |
 | People | Directory `delegate-directory` (search, now above the results), `delegate-directory-list` (results and pager). Profile views: Overview `delegate-profile-summary`, Delegations `delegate-profile-endorsements`, Votes `delegate-profile-delegations`, Activity `delegate-profile-votes` and `delegate-profile-discussion`, Endorsements `delegate-profile-history`. The record header, section links, and Details rail stay outside optional panels. |
 | Groups | Browse `groups-list` (search, results, and pager), `groups-categories`, `groups-create`. Workspace `group-overview` (includes the Recent activity preview), `group-members`, `group-decisions`, `group-activity` (includes the manager-only Settings changes filter), `group-settings`. All use the `groups` page key. Lineage, identity, membership, and section links stay outside optional panels. |
@@ -1064,6 +1069,21 @@ the original reply parent and filters, and canonical locations on retry. It
 also verifies the enhanced validation response.
 [Scenario A driver](scripts/party-journeys.js) ·
 [Form outcomes](tests/form-outcomes.test.js) ·
+[Browser suite](tests/ui.test.js)
+
+### Case acknowledgement verification
+
+In an isolated ASL Val Sereno store, Ferrara opens a case from Nadia's boarding
+report, filters the overdue queue, and acknowledges it with JavaScript off.
+The original text and evidence remain visible. The record shows the UTC
+deadline, attributed receipt, elapsed time, and separate review date. The
+browser test also changes the queue filter through partial navigation and
+checks reflow at 1440 × 900, 800 × 600, 390 × 700, and 320 × 600 in both themes
+with large text and reduced motion. The domain and HTTP tests cover the exact
+cutoff, a late receipt, cases with no deadline, invalid dates, duplicate
+submissions, a restart, and provider-local access.
+[Scenario B driver](scripts/user-journeys.js) ·
+[Case regression](tests/organization-cases.test.js) ·
 [Browser suite](tests/ui.test.js)
 
 ### Review checklist for presentation changes

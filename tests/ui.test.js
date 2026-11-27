@@ -1842,7 +1842,7 @@ test('compose forms stay reachable at a short viewport', { timeout: 60000 }, asy
   }
 });
 
-test('organization case details stay ahead of the queue and fit a phone viewport', { timeout: 30000 }, async (t) => {
+test('organization deadlines and case filters work in ordinary HTML and partial navigation', { timeout: 30000 }, async (t) => {
   const port = await getAvailablePort();
   const server = await startServer({ port, dataAdapter: 'memory' });
   t.after(async () => server.stop());
@@ -1861,6 +1861,7 @@ test('organization case details stay ahead of the queue and fit a phone viewport
     intent: 'promote', sourceId: source[1], voiceType: 'need',
     summary: 'Weekend boarding in the Emergency Department',
     consequence: 'Triage staff must reassess patients while they wait for admission.',
+    acknowledgementDueAt: '2000-01-03T12:00',
   }, member);
   assert.equal(opened.status, 200);
 
@@ -1872,6 +1873,9 @@ test('organization case details stay ahead of the queue and fit a phone viewport
 
   const page = await browser.newPage();
   await setSessionCookie(page, baseUrl, member.sessionId);
+  await postForm(`${baseUrl}/profile`, {
+    intent: 'ui-preferences', uiTheme: 'system', uiAccent: 'blue', uiDensity: 'compact', uiLargeText: 'on', uiReducedMotion: 'on',
+  }, member);
   await page.setViewport({ width: 390, height: 844 });
   await page.setJavaScriptEnabled(false);
   await page.goto(opened.url, { waitUntil: 'load' });
@@ -1883,7 +1887,44 @@ test('organization case details stay ahead of the queue and fit a phone viewport
   }));
   assert.ok(layout.scrollWidth <= layout.width, 'the case and queue fit the viewport');
   assert.ok(layout.caseTop < layout.queueTop, 'the case precedes its queue');
+  assert.match(await page.$eval('.case-heading', (node) => node.innerText), /Acknowledgement overdue/i);
 
+  for (const theme of ['dark', 'light']) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+    for (const [width, height] of [[1440, 900], [800, 600], [390, 700], [320, 600]]) {
+      await page.setViewport({ width, height });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${theme} at ${width}px`);
+    }
+  }
+
+  const filter = '#organization-case-queue form';
+  const filterButton = `${filter} button[type="submit"]`;
+  await page.select(`${filter} select[name="status"]`, 'overdue');
+  await page.focus(filterButton);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'overdue');
+  assert.match(await page.$eval('#organization-case-queue .pressure-case', (node) => node.innerText), /Weekend boarding/);
+
+  await page.type('textarea[name="note"]', 'Received by the admissions-flow group.');
+  await page.$eval('input[name="reviewAt"]', (input) => { input.value = '2027-01-18'; });
+  await page.focus('#organization-case-work button[type="submit"]');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]);
+  assert.equal(new URL(page.url()).searchParams.get('case'), new URL(opened.url).searchParams.get('case'));
+  assert.equal(new URL(page.url()).searchParams.get('status'), 'overdue');
+  assert.match(await page.$eval('.case-history', (node) => node.innerText), /after opening · after the deadline/);
+  assert.match(await page.$eval('#organization-case-queue', (node) => node.innerText), /No cases match your filters/);
+
+  await page.setJavaScriptEnabled(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.evaluate(() => { document.body.dataset.caseFilterTest = 'same-document'; });
+  await page.select(`${filter} select[name="status"]`, 'acknowledged');
+  await page.focus(filterButton);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => new URLSearchParams(location.search).get('status') === 'acknowledged');
+  assert.match(await page.$eval('#organization-case-queue .pressure-case', (node) => node.innerText), /Acknowledged/);
+  assert.equal(await page.$eval('body', (node) => node.dataset.caseFilterTest), 'same-document');
+
+  await page.setJavaScriptEnabled(false);
   await page.setViewport({ width: 320, height: 600 });
   await page.goto(`${baseUrl}/organization?view=preview`, { waitUntil: 'load' });
   await page.focus('.pressure-case[href*="case=farmaci-alto-costo"]');

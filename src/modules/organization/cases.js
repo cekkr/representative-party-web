@@ -27,6 +27,27 @@ export function isCaseSource(entry) {
   );
 }
 
+function parseAcknowledgementDeadline(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}:00Z`);
+  if (!Number.isFinite(date.getTime())) return null;
+  const iso = date.toISOString();
+  return iso.slice(0, 16) === value ? iso : null;
+}
+
+// One clock for the queue and record. The review date is a separate follow-up.
+export function describeAcknowledgement(entry, now = Date.now()) {
+  const opened = Date.parse(entry.createdAt);
+  const received = Date.parse(entry.acknowledgement?.at);
+  const deadline = Date.parse(entry.acknowledgementDueAt);
+  const elapsedMs = received >= opened ? received - opened : null;
+  if (!Number.isFinite(deadline)) return { elapsedMs, dueAt: null, outcome: null };
+  let outcome = null;
+  if (!entry.acknowledgement) outcome = now > deadline ? 'overdue' : 'awaiting';
+  else if (Number.isFinite(received)) outcome = received > deadline ? 'late' : 'on-time';
+  return { elapsedMs, dueAt: entry.acknowledgementDueAt, outcome };
+}
+
 export function promoteCase(state, person, body) {
   const source = state.discussions.find((entry) => entry.id === body.sourceId);
   if (!isCaseSource(source)) return { status: 404, message: 'This discussion post is unavailable for case promotion.' };
@@ -39,6 +60,10 @@ export function promoteCase(state, person, body) {
   const voiceType = sanitizeText(body.voiceType, 24);
   if (!summary || !consequence || !Object.hasOwn(CASE_VOICE_TYPES, voiceType)) {
     return { status: 400, message: 'Enter a case summary and consequence, and choose a voice type.' };
+  }
+  const deadline = parseAcknowledgementDeadline(body.acknowledgementDueAt);
+  if (body.acknowledgementDueAt && !deadline) {
+    return { status: 400, message: 'Enter a valid acknowledgement deadline in UTC.' };
   }
 
   const now = new Date().toISOString();
@@ -55,6 +80,7 @@ export function promoteCase(state, person, body) {
     createdAt: now,
     updatedAt: now,
     reviewAt: null,
+    ...(deadline ? { acknowledgementDueAt: deadline } : {}),
     createdBy: person.pidHash,
   });
   return { entry, cases: [entry, ...state.organizationCases] };

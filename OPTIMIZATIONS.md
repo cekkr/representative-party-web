@@ -15,7 +15,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Cache per-handle follow-type counts (or increment on follow/unfollow) to avoid recomputing tallies on every social feed render.
 - Cache normalized topic keys in entries to avoid repeated normalization and filtering in topic views.
 - Add write-behind queues for persistence to batch JSON writes during bursty activity (discussion/posts/comments).
-- Index organization cases by source id and add indexed text search when queue size warrants it. The live queue currently joins cases and discussion sources in memory.
+- Index organization cases by source id, acknowledgement deadline, and text when queue size warrants it. The live queue currently joins readable discussion sources and filters cases in memory.
 - Add request-scoped memoization for common lookups (policy, actor labels, person/session) inside controllers.
 - Track incremental counts in state (discussions/petitions/groups) to avoid full scans when only counts are needed.
 - Add bounded list windows (e.g., keep latest N for discussions/social) with optional archive paging to limit memory growth.
@@ -64,6 +64,7 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Recover invalid ordinary Social and Discussion submissions in context. Preserve safe text fields and guide the member through selecting an attachment again when needed.
 - Give a proposal reply whose parent is no longer visible a recovery step that retains its text and lets the member explicitly choose a new destination.
 - Shorten the navigation search placeholder so it fits the desktop rail at the default text size.
+- Give the Groups browser regression an explicit navigation checkpoint when opening Activity. One run concurrent with the Scenario A walkthrough timed out waiting for the panel, and the same test passed in isolation.
 
 - Page closed election histories on group Decisions and delegate Endorsements if they outgrow a single view. Keep election-id links usable across pages.
 - Preserve open settings disclosures after a successful write so the saved values are visible immediately.
@@ -152,6 +153,8 @@ This file tracks follow-up ideas that are out of scope for the current patch but
 - Pilot libp2p gossipsub channels for social-lane event replication (with bounded replay + signature checks) to reduce HTTP gossip overhead on high-churn feeds.
 
 ## Completed
+
+- Coordination cases can record an optional acknowledgement deadline. The live queue filters overdue cases, and the record derives elapsed time from opening and the attributed receipt.
 
 - Ordinary proposal forms recover missing required draft, revision, and contribution text beside the invalid field. A rejected draft reaches category registration only after correction and resubmission.
 

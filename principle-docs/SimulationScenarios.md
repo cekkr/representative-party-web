@@ -1157,12 +1157,9 @@ already, visibly, the one explaining it.
 
 **B1.4** `@r.ferrara` — `POST /discussion`, topic `pronto-soccorso`, `stance=neutral` — **[drive]**
 `content=Received and logged. I am taking this to the admissions-flow group with the medical directorate: a response by Monday 12:00, with an owner and scope. In the meantime, report EVERY weekend, even if it feels repetitive — recurrence IS the data.`
-→ acknowledgement with a stated boundary, as a message anyone can read. The
-*tracked* response boundary (a field with a clock on it) stays **[design]**;
-the social fact of the promise is replayable today.
-→ note for the kernel's own backlog: `/discussion` is flat — the acknowledgement
-cannot thread under the signal it answers. Scenario B is the deployment that
-makes that gap visible (logged in `OPTIMIZATIONS.md`).
+→ acknowledgement with a stated boundary, as a message anyone can read. A
+tracked outbound reply deadline stays **[design]**. The live case path below
+tracks the separate acknowledgement clock.
 
 ### B2 — A message becomes a case
 
@@ -1176,12 +1173,20 @@ renders verbatim beside every added layer.
 `@n.calabrese` discussion post in **B1.3** — **[drive]**
 → `POST /organization`, `intent=promote`. The first boarding post stays in
 the shared feed. The case renders the same author, text, and evidence from the
-source id. A repeated promotion opens the existing case.
+source id. Ferrara can supply the acknowledgement deadline in UTC. A repeated
+promotion opens the same case with its initial deadline.
+
+**B2.3/overdue** `@r.ferrara` — `GET /organization?status=overdue` after the
+deadline — **[drive]**
+→ the unacknowledged boarding case appears in the filtered queue and shows
+the deadline on its record.
 
 **B2.4** `@r.ferrara` records an acknowledgement and a review date —
 **[drive]**
 → `POST /organization`, `intent=acknowledge`. The case records who acknowledged
-it and when to revisit it. The acknowledgement and source survive a restart.
+it and when to revisit it. The acknowledged case leaves the overdue queue.
+The record shows elapsed time since opening and whether receipt met the
+deadline. The acknowledgement and source survive a restart.
 The end-to-end assertions live in `tests/organization-cases.test.js` and use a
 separate provider store.
 
@@ -1348,7 +1353,8 @@ be written:
   `/profile`) — which is where **B1.3**, **B1.4**, and **B5.3** live as real,
   replayable content today. Each toggle and message is a separate trace event.
 - **[drive]** — the attributed discussion case path at `/organization`
-  (**B2.3**, **B2.4**) with case search and durable review dates.
+  (**B2.3**, **B2.4**) with case search, an overdue queue, acknowledgement
+  timing, and durable review dates.
 - **[fixture]** — `/organization?view=preview` renders **B-1…B-4** with links
   for each case and selected layer. The pressure view shows B-1's aggregate
   components, and the organizational mirror compares its two flows.

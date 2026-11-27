@@ -1,5 +1,5 @@
 import { escapeHtml } from '../../../shared/utils/text.js';
-import { formatTimestamp } from '../../../shared/utils/time.js';
+import { formatTimestamp, formatUtcTimestamp } from '../../../shared/utils/time.js';
 import {
   getCommentStanceLabel,
   listCommentStances,
@@ -328,13 +328,8 @@ function renderBallotSelect(resolution, allowDelegation) {
             </select>`;
 }
 
-const deadlineFormatter = new Intl.DateTimeFormat('en-GB', {
-  dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
-});
-
 function renderTimeValue(iso, { includeTime = false } = {}) {
-  const time = Date.parse(iso);
-  const label = includeTime && Number.isFinite(time) ? `${deadlineFormatter.format(time)} UTC` : formatTimestamp(iso);
+  const label = includeTime ? formatUtcTimestamp(iso) : formatTimestamp(iso);
   return label ? `<time datetime="${escapeHtml(iso)}">${escapeHtml(label)}</time>` : '';
 }
 

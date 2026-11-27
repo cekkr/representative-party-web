@@ -10,6 +10,7 @@ import { renderPage } from '../../../interfaces/http/views/templates.js';
 import { renderModuleDisabled } from '../../../interfaces/http/views/moduleGate.js';
 import { resolvePersonHandle } from '../../../interfaces/http/views/actorLabel.js';
 import { acknowledgeCase, canWorkWithCases, promoteCase } from '../cases.js';
+import { caseHref, readCaseBrowse } from '../caseLinks.js';
 import { buildCaseView } from '../caseView.js';
 import {
   ORGANIZATION_LAYER_DEFINITIONS,
@@ -50,6 +51,7 @@ export async function updateCoordination({ req, res, state, wantsPartial, url })
     summary: sanitizeText(body.summary, 120),
     voiceType: sanitizeText(body.voiceType, 24),
     consequence: sanitizeText(body.consequence, 500),
+    acknowledgementDueAt: sanitizeText(body.acknowledgementDueAt, 40),
     note: sanitizeText(body.note, 500),
     reviewAt: sanitizeText(body.reviewAt, 40),
   };
@@ -92,7 +94,7 @@ export async function updateCoordination({ req, res, state, wantsPartial, url })
       draft, message: result.message, status: result.status,
     });
   }
-  return sendRedirect(res, `/organization?case=${encodeURIComponent(result.entry.caseId)}`);
+  return sendRedirect(res, caseHref(result.entry.caseId, readCaseBrowse(url.searchParams)));
 }
 
 async function renderLiveCases({ res, state, wantsPartial, person, query, draft, message, status = 200 }) {
